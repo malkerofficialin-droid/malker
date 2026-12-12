@@ -1,6 +1,7 @@
 import type { Env } from '../types.ts';
 import { hashPassword } from './crypto.ts';
 import { buildAuditStatement } from './audit.ts';
+import { ensureSchemaInitialized } from './schema.ts';
 
 export interface BootstrapResult {
   initialized: boolean;
@@ -37,11 +38,13 @@ export async function ensureThreeUsersInitialized(
   } catch (err) {
     const msg = err instanceof Error ? err.message : '';
     if (msg.includes('no such table')) {
-      throw new SetupConfigError(
-        'Database tables not created yet. Open Cloudflare D1 Console and run worker/migrations/0001_initial_schema.sql and 0002_triggers_and_indexes.sql.',
-      );
+      await ensureSchemaInitialized(env.DB);
+      existing = await env.DB.prepare('SELECT COUNT(*) as count FROM users').first<{
+        count: number;
+      }>();
+    } else {
+      throw err;
     }
-    throw err;
   }
 
   if (!forceReset && existing && existing.count === 3) {

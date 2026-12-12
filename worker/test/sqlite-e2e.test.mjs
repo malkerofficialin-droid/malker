@@ -322,3 +322,26 @@ test('Bootstrap initializes 3 predefined users and cookies enforce HttpOnly + Se
   const parsed = parseCookies('foo=bar; bizops_session=tok123');
   assert.equal(parsed.bizops_session, 'tok123');
 });
+
+test('Auto-schema bootstrap works on a completely empty D1 database', async () => {
+  const blankSqlite = new DatabaseSync(':memory:');
+  blankSqlite.exec('PRAGMA foreign_keys = ON;');
+  const blankDb = createD1Shim(blankSqlite);
+
+  const env = {
+    DB: blankDb,
+    BOOTSTRAP_OWNER_USERNAME: 'owner',
+    BOOTSTRAP_OWNER_PASSWORD: 'Owner@Password123',
+    BOOTSTRAP_MANAGER_USERNAME: 'manager',
+    BOOTSTRAP_MANAGER_PASSWORD: 'Manager@Password123',
+    BOOTSTRAP_STAFF_USERNAME: 'staff',
+    BOOTSTRAP_STAFF_PASSWORD: 'Staff@Password123',
+  };
+
+  const res = await ensureThreeUsersInitialized(env, false);
+  assert.equal(res.initialized, true);
+  const countRow = await blankDb.prepare('SELECT COUNT(*) AS cnt FROM users').first();
+  assert.equal(countRow.cnt, 3);
+  const catRow = await blankDb.prepare('SELECT name FROM categories').first();
+  assert.equal(catRow.name, 'General');
+});
