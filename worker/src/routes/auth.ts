@@ -10,7 +10,7 @@ import {
 } from '../lib/crypto';
 import { buildClearSessionCookie, buildSessionCookie } from '../lib/cookies';
 import { buildAuditStatement, recordAuditLog } from '../lib/audit';
-import { ensureThreeUsersInitialized } from '../lib/bootstrap';
+import { ensureThreeUsersInitialized, SetupConfigError } from '../lib/bootstrap';
 import { getClientIp, requireAuth } from '../middleware/auth';
 
 const MAX_IP_ATTEMPTS = 12;
@@ -54,7 +54,14 @@ authRoutes.post('/login', async (c) => {
   const nowIso = now.toISOString();
 
   // Auto-initialize the 3 predefined accounts from server secrets if DB is empty
-  await ensureThreeUsersInitialized(c.env, false);
+  try {
+    await ensureThreeUsersInitialized(c.env, false);
+  } catch (err) {
+    if (err instanceof SetupConfigError) {
+      return c.json({ error: err.message, code: 'SETUP_REQUIRED' }, 503);
+    }
+    throw err;
+  }
 
   const rawBody = await c.req.json().catch(() => null);
   const parsed = loginSchema.safeParse(rawBody);

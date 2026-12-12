@@ -18,21 +18,39 @@ export function hasBootstrapSecrets(env: Env): boolean {
   );
 }
 
+export class SetupConfigError extends Error {
+  constructor(message: string) {
+    super(message);
+    this.name = 'SetupConfigError';
+  }
+}
+
 export async function ensureThreeUsersInitialized(
   env: Env,
   forceReset = false,
 ): Promise<BootstrapResult> {
-  const existing = await env.DB.prepare('SELECT COUNT(*) as count FROM users').first<{
-    count: number;
-  }>();
+  let existing: { count: number } | null = null;
+  try {
+    existing = await env.DB.prepare('SELECT COUNT(*) as count FROM users').first<{
+      count: number;
+    }>();
+  } catch (err) {
+    const msg = err instanceof Error ? err.message : '';
+    if (msg.includes('no such table')) {
+      throw new SetupConfigError(
+        'Database tables not created yet. Open Cloudflare D1 Console and run worker/migrations/0001_initial_schema.sql and 0002_triggers_and_indexes.sql.',
+      );
+    }
+    throw err;
+  }
 
   if (!forceReset && existing && existing.count === 3) {
     return { initialized: false, message: 'Three user accounts already exist.' };
   }
 
   if (!hasBootstrapSecrets(env)) {
-    throw new Error(
-      'Initial user secrets are not configured. Set BOOTSTRAP_OWNER_*, BOOTSTRAP_MANAGER_*, and BOOTSTRAP_STAFF_* secrets.',
+    throw new SetupConfigError(
+      'Initial user secrets are not configured. Add BOOTSTRAP_OWNER_USERNAME, BOOTSTRAP_OWNER_PASSWORD, BOOTSTRAP_MANAGER_USERNAME, BOOTSTRAP_MANAGER_PASSWORD, BOOTSTRAP_STAFF_USERNAME, and BOOTSTRAP_STAFF_PASSWORD in Cloudflare Variables & Secrets.',
     );
   }
 

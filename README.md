@@ -136,7 +136,33 @@ curl -X POST https://your-worker.workers.dev/api/auth/bootstrap \
 
 ---
 
-## 4. Cloudflare Pages Deployment (Frontend)
+## 4. Cloudflare Web Dashboard Deployment (No CLI Required)
+
+You can deploy and configure the entire app directly inside **Cloudflare Web Dashboard (`dash.cloudflare.com`)** using Cloudflare Pages + Pages Functions + D1:
+
+1. **Create D1 Database & Run Schema:**
+   - Go to **Storage & Databases → D1 SQL Database → Create** (name it `bizops-db`).
+   - Open `bizops-db` → **Console**, paste and execute [worker/migrations/0001_initial_schema.sql](worker/migrations/0001_initial_schema.sql), then paste and execute [worker/migrations/0002_triggers_and_indexes.sql](worker/migrations/0002_triggers_and_indexes.sql).
+2. **Deploy Cloudflare Pages from GitHub:**
+   - Go to **Workers & Pages → Create → Pages → Connect to Git** and select your repository.
+   - **Build command:** `npm run build`
+   - **Build output directory:** `frontend/dist`
+   - **Root directory:** `/`
+3. **Bind D1 & Set Account Secrets in Pages:**
+   - Open your Pages project → **Settings → Bindings → Add → D1 database**:
+     - **Variable name:** `DB`
+     - **D1 database:** `bizops-db`
+   - Go to **Settings → Variables and Secrets → Add** (encrypted Secrets) for the 3 initial accounts:
+     - `BOOTSTRAP_OWNER_USERNAME`, `BOOTSTRAP_OWNER_PASSWORD`, `BOOTSTRAP_OWNER_NAME`
+     - `BOOTSTRAP_MANAGER_USERNAME`, `BOOTSTRAP_MANAGER_PASSWORD`, `BOOTSTRAP_MANAGER_NAME`
+     - `BOOTSTRAP_STAFF_USERNAME`, `BOOTSTRAP_STAFF_PASSWORD`, `BOOTSTRAP_STAFF_NAME`
+   - Trigger **Retry deployment** (or push a commit) so the new bindings and secrets take effect.
+4. **First Login:**
+   - Open your `https://<your-site>.pages.dev` URL and sign in with your configured `BOOTSTRAP_OWNER_USERNAME` and `BOOTSTRAP_OWNER_PASSWORD`—the 3 accounts will be hashed (PBKDF2-SHA256) and saved to D1 automatically on first login.
+
+---
+
+## 5. Cloudflare Pages Deployment (Frontend + Separate Worker)
 
 1. Push the repository to GitHub/GitLab or deploy directly with Wrangler:
    - **Root directory:** `/`
