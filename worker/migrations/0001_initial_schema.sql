@@ -223,7 +223,8 @@ INSERT OR IGNORE INTO app_settings (key, value) VALUES
   ('business_gstin', ''),
   ('default_tax_rate_bps', '0'),
   ('invoice_prefix', 'INV'),
-  ('allow_admin_negative_stock', '0');
+  ('allow_admin_negative_stock', '0'),
+  ('equal_access_mode', '1');
 
 INSERT OR IGNORE INTO categories (name, description) VALUES
   ('General', 'General merchandise and standard products');

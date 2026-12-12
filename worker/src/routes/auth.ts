@@ -11,7 +11,7 @@ import {
 import { buildClearSessionCookie, buildSessionCookie } from '../lib/cookies';
 import { buildAuditStatement, recordAuditLog } from '../lib/audit';
 import { ensureThreeUsersInitialized, SetupConfigError } from '../lib/bootstrap';
-import { getClientIp, requireAuth } from '../middleware/auth';
+import { getClientIp, isEqualAccessEnabled, requireAuth } from '../middleware/auth';
 
 const MAX_IP_ATTEMPTS = 12;
 const IP_WINDOW_MS = 15 * 60 * 1000;
@@ -272,13 +272,18 @@ authRoutes.post('/login', async (c) => {
     }),
   ]);
 
+  const equalAccessMode = await isEqualAccessEnabled(c.env.DB);
+  const effectiveRole = equalAccessMode ? 'owner' : user.role;
+
   c.header('Set-Cookie', buildSessionCookie(rawSessionToken, ttlSeconds, c.req.url, c.env));
   return c.json({
     user: {
       id: user.id,
       username: user.username,
       display_name: user.display_name,
-      role: user.role,
+      role: effectiveRole,
+      account_role: user.role,
+      equal_access_mode: equalAccessMode,
       is_active: true,
       last_login_at: nowIso,
     },

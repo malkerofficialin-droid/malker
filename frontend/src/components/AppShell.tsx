@@ -186,7 +186,9 @@ export function AppShell({
               <span
                 className={`mt-2 inline-block rounded-full border px-2 py-0.5 text-[10px] font-semibold uppercase tracking-wider ${roleBadgeColor}`}
               >
-                {user.role}
+                {user.equal_access_mode
+                  ? `${user.account_role ?? user.role} · full access`
+                  : user.role}
               </span>
             </div>
           )}
@@ -288,7 +290,9 @@ export function AppShell({
 
             <div className="hidden text-right sm:block">
               <p className="text-xs font-semibold text-slate-900">{user.display_name}</p>
-              <p className="text-[11px] capitalize text-slate-500">{user.role} Access</p>
+              <p className="text-[11px] capitalize text-slate-500">
+                {user.equal_access_mode ? 'Full Access' : `${user.role} Access`}
+              </p>
             </div>
           </div>
         </header>

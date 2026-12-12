@@ -177,6 +177,7 @@ export const businessSettingsSchema = z.object({
     .regex(/^[A-Z0-9-]+$/i)
     .default('INV'),
   allow_admin_negative_stock: z.boolean().default(false),
+  equal_access_mode: z.boolean().default(true),
 });
 
 export interface AuthUser {
@@ -184,6 +185,8 @@ export interface AuthUser {
   username: string;
   display_name: string;
   role: Role;
+  account_role?: Role;
+  equal_access_mode?: boolean;
   is_active: boolean;
   last_login_at: string | null;
 }

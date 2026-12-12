@@ -1,7 +1,8 @@
 import { useCallback, useEffect, useState } from 'react';
-import { KeyRound, Save, Unlock } from 'lucide-react';
+import { KeyRound, Save, ShieldCheck, Unlock } from 'lucide-react';
 import { apiRequest } from '../lib/api';
 import { formatDateTime } from '../lib/format';
+import { useAuth } from '../context/AuthContext';
 import { LoadingSkeleton, Modal, StatusBadge } from '../components/UiPrimitives';
 
 interface UserAccount {
@@ -25,9 +26,11 @@ interface BusinessSettings {
   default_tax_rate_bps: number;
   invoice_prefix: string;
   allow_admin_negative_stock: boolean;
+  equal_access_mode: boolean;
 }
 
 export function SettingsPage() {
+  const { refreshSession } = useAuth();
   const [business, setBusiness] = useState<BusinessSettings | null>(null);
   const [users, setUsers] = useState<UserAccount[]>([]);
   const [loading, setLoading] = useState(true);
@@ -79,8 +82,9 @@ export function SettingsPage() {
           default_tax_rate_bps: Math.max(0, Math.round((Number(taxPct) || 0) * 100)),
         }),
       });
-      setMessage('Business profile & invoice defaults saved.');
+      setMessage('Business profile & access settings saved.');
       await loadSettings();
+      await refreshSession();
     } catch (err) {
       setError(err instanceof Error ? err.message : 'Failed to save settings');
     } finally {
@@ -161,6 +165,69 @@ export function SettingsPage() {
         <div className="rounded-xl border border-rose-200 bg-rose-50 px-4 py-3 text-sm text-rose-700">
           {error}
         </div>
+      )}
+
+      {/* Access Policy Mode */}
+      {business && (
+        <section className="rounded-xl border border-slate-200 bg-white p-6 shadow-xs">
+          <div className="flex flex-col justify-between gap-4 sm:flex-row sm:items-center">
+            <div className="flex items-start gap-3">
+              <div className="flex h-10 w-10 shrink-0 items-center justify-center rounded-lg bg-emerald-50 text-emerald-700">
+                <ShieldCheck className="h-5 w-5" />
+              </div>
+              <div>
+                <h2 className="text-base font-semibold text-slate-900">
+                  Account Permission Mode
+                </h2>
+                <p className="text-xs text-slate-500">
+                  {business.equal_access_mode
+                    ? 'Equal Full Access is ON — all 3 accounts have identical full access to every module, report, audit log, and setting.'
+                    : 'Strict Role-Based Access is ON — Owner has full access, Manager manages operations/reports, Staff is limited to sales & stock view.'}
+                </p>
+              </div>
+            </div>
+
+            <button
+              type="button"
+              disabled={saving}
+              onClick={async () => {
+                setSaving(true);
+                setMessage('');
+                setError('');
+                const nextMode = !business.equal_access_mode;
+                try {
+                  await apiRequest('/api/settings/business', {
+                    method: 'PUT',
+                    body: JSON.stringify({
+                      ...business,
+                      equal_access_mode: nextMode,
+                    }),
+                  });
+                  setMessage(
+                    nextMode
+                      ? 'Equal Full Access enabled for all 3 accounts.'
+                      : 'Strict Role-Based Access restored.',
+                  );
+                  await loadSettings();
+                  await refreshSession();
+                } catch (err) {
+                  setError(err instanceof Error ? err.message : 'Failed to update access mode');
+                } finally {
+                  setSaving(false);
+                }
+              }}
+              className={`shrink-0 rounded-lg px-4 py-2 text-xs font-semibold text-white transition-colors disabled:opacity-50 ${
+                business.equal_access_mode
+                  ? 'bg-emerald-600 hover:bg-emerald-700'
+                  : 'bg-slate-900 hover:bg-slate-800'
+              }`}
+            >
+              {business.equal_access_mode
+                ? 'Equal Full Access: ON (Switch to Role-Based)'
+                : 'Equal Full Access: OFF (Enable for All)'}
+            </button>
+          </div>
+        </section>
       )}
 
       {/* Predefined 3 Accounts */}

@@ -53,6 +53,7 @@ settingsRoutes.get('/', requireRole('owner'), async (c) => {
       default_tax_rate_bps: Number(settings.default_tax_rate_bps ?? '0') || 0,
       invoice_prefix: settings.invoice_prefix ?? 'INV',
       allow_admin_negative_stock: settings.allow_admin_negative_stock === '1',
+      equal_access_mode: settings.equal_access_mode !== '0',
     },
     users: usersRes.results,
   });
@@ -79,6 +80,7 @@ settingsRoutes.put('/business', requireRole('owner'), async (c) => {
     ['default_tax_rate_bps', String(d.default_tax_rate_bps)],
     ['invoice_prefix', d.invoice_prefix.toUpperCase()],
     ['allow_admin_negative_stock', d.allow_admin_negative_stock ? '1' : '0'],
+    ['equal_access_mode', d.equal_access_mode ? '1' : '0'],
   ];
 
   const stmts: D1PreparedStatement[] = entries.map(([k, v]) =>
@@ -103,6 +105,7 @@ settingsRoutes.put('/business', requireRole('owner'), async (c) => {
         default_tax_rate_bps: d.default_tax_rate_bps,
         invoice_prefix: d.invoice_prefix.toUpperCase(),
         allow_admin_negative_stock: d.allow_admin_negative_stock,
+        equal_access_mode: d.equal_access_mode,
       },
       ipAddress: ip,
     }),
@@ -147,8 +150,8 @@ settingsRoutes.put('/users/:id', requireRole('owner'), async (c) => {
 
   if (!target) return c.json({ error: 'User account not found' }, 404);
 
-  if (target.id === currentAdmin.id && d.is_active === false) {
-    return c.json({ error: 'You cannot deactivate your own Owner account' }, 400);
+  if ((target.id === currentAdmin.id || target.role === 'owner') && d.is_active === false) {
+    return c.json({ error: 'You cannot deactivate the primary Owner account or yourself' }, 400);
   }
 
   let newPasswordHash = target.password_hash;

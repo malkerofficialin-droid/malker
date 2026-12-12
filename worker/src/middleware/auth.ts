@@ -20,6 +20,14 @@ export function getAllowedOrigins(allowedOriginEnv: string | undefined): string[
     .filter(Boolean);
 }
 
+export async function isEqualAccessEnabled(db: D1Database): Promise<boolean> {
+  const row = await db
+    .prepare("SELECT value FROM app_settings WHERE key = 'equal_access_mode'")
+    .first<{ value: string }>()
+    .catch(() => null);
+  return row ? row.value !== '0' : true;
+}
+
 export const requireAuth = createMiddleware<AppContextEnv>(async (c, next) => {
   const cookies = parseCookies(c.req.header('Cookie'));
   const rawToken = cookies[SESSION_COOKIE_NAME];
@@ -74,11 +82,16 @@ export const requireAuth = createMiddleware<AppContextEnv>(async (c, next) => {
     }
   }
 
+  const equalAccessMode = await isEqualAccessEnabled(c.env.DB);
+  const effectiveRole: Role = equalAccessMode ? 'owner' : row.role;
+
   c.set('user', {
     id: row.user_id,
     username: row.username,
     display_name: row.display_name,
-    role: row.role,
+    role: effectiveRole,
+    account_role: row.role,
+    equal_access_mode: equalAccessMode,
     is_active: row.is_active === 1,
     last_login_at: row.last_login_at,
   });

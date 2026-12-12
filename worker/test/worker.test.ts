@@ -67,10 +67,30 @@ describe('BizOps Cloudflare Worker E2E (Miniflare + D1)', () => {
     const staff = await login('staff', 'StaffTestPassword123!');
 
     expect(owner.user.role).toBe('owner');
-    expect(manager.user.role).toBe('manager');
-    expect(staff.user.role).toBe('staff');
+    expect(manager.user.role).toBe('owner');
+    expect(staff.user.role).toBe('owner');
 
-    // Staff cannot access audit logs or settings or reports
+    // In default Equal Full Access mode, all 3 accounts have full access
+    const staffAuditEqual = await mf.dispatchFetch('http://localhost/api/audit-logs', {
+      headers: { Cookie: staff.cookie },
+    });
+    expect(staffAuditEqual.status).toBe(200);
+
+    // Toggle strict RBAC on and verify Staff/Manager restrictions are enforced
+    const toggleRes = await mf.dispatchFetch('http://localhost/api/settings/business', {
+      method: 'PUT',
+      headers: {
+        'Content-Type': 'application/json',
+        Cookie: owner.cookie,
+        'X-CSRF-Token': owner.csrf,
+      },
+      body: JSON.stringify({
+        business_name: 'BizOps Enterprise',
+        equal_access_mode: false,
+      }),
+    });
+    expect(toggleRes.status).toBe(200);
+
     const staffAudit = await mf.dispatchFetch('http://localhost/api/audit-logs', {
       headers: { Cookie: staff.cookie },
     });
