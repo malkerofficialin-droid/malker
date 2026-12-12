@@ -66,7 +66,6 @@ export function InvoiceModal({
   const [savingPayment, setSavingPayment] = useState(false);
 
   const [refundAction, setRefundAction] = useState<'refund' | 'cancel' | null>(null);
-  const [refundReason, setRefundReason] = useState('');
   const [processingRefund, setProcessingRefund] = useState(false);
 
   const load = async (id: number) => {
@@ -122,20 +121,15 @@ export function InvoiceModal({
 
   const handleRefundConfirm = async () => {
     if (!data || !refundAction) return;
-    if (refundReason.trim().length < 2) {
-      setError('Please enter a refund/cancellation reason.');
-      return;
-    }
 
     setProcessingRefund(true);
     setError('');
     try {
       await apiRequest(`/api/sales/${data.sale.id}/refund`, {
         method: 'POST',
-        body: JSON.stringify({ action: refundAction, reason: refundReason.trim() }),
+        body: JSON.stringify({ action: refundAction }),
       });
       setRefundAction(null);
-      setRefundReason('');
       await load(data.sale.id);
       onUpdated();
     } catch (err) {
@@ -389,22 +383,6 @@ export function InvoiceModal({
               </form>
             )}
 
-            {/* Reason input for refund/cancel */}
-            {refundAction && (
-              <div className="no-print rounded-xl border border-rose-200 bg-rose-50 p-4">
-                <p className="text-xs font-semibold text-rose-800">
-                  Enter reason to {refundAction} invoice {data.sale.invoice_number} (stock will be
-                  restored automatically):
-                </p>
-                <input
-                  type="text"
-                  value={refundReason}
-                  onChange={(e) => setRefundReason(e.target.value)}
-                  placeholder="e.g., Customer returned undamaged items"
-                  className="mt-2 w-full rounded-lg border border-rose-300 bg-white px-3 py-2 text-sm"
-                />
-              </div>
-            )}
           </div>
         )}
       </Modal>

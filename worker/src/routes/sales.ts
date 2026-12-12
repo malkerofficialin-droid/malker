@@ -582,13 +582,14 @@ saleRoutes.post('/:id/refund', requireRole('owner', 'manager'), async (c) => {
   const targetStatus = parsed.data.action === 'cancel' ? 'cancelled' : 'refunded';
   const movementType = parsed.data.action === 'cancel' ? 'cancel_in' : 'refund_in';
   const auditAction = parsed.data.action === 'cancel' ? 'SALE_CANCELLED' : 'SALE_REFUNDED';
+  const reasonText = parsed.data.reason?.trim() || null;
 
   const stmts: D1PreparedStatement[] = [
     c.env.DB.prepare(
       `UPDATE sales
        SET status = ?1, payment_status = ?1, refunded_at = ?2, refunded_by = ?3, refund_reason = ?4, updated_at = ?2
        WHERE id = ?5 AND status = 'completed'`,
-    ).bind(targetStatus, nowIso, user.id, parsed.data.reason, id),
+    ).bind(targetStatus, nowIso, user.id, reasonText, id),
   ];
 
   for (const item of items) {
@@ -604,7 +605,9 @@ saleRoutes.post('/:id/refund', requireRole('owner', 'manager'), async (c) => {
         movementType,
         item.quantity,
         id,
-        `${targetStatus.toUpperCase()} ${sale.invoice_number}: ${parsed.data.reason}`,
+        reasonText
+          ? `${targetStatus.toUpperCase()} ${sale.invoice_number}: ${reasonText}`
+          : `${targetStatus.toUpperCase()} ${sale.invoice_number}`,
         user.id,
         nowIso,
         item.product_id,
@@ -628,7 +631,9 @@ saleRoutes.post('/:id/refund', requireRole('owner', 'manager'), async (c) => {
         -sale.paid_paise,
         sale.payment_method,
         todayIsoDate(),
-        `Reversal for ${sale.invoice_number}: ${parsed.data.reason}`,
+        reasonText
+          ? `Reversal for ${sale.invoice_number}: ${reasonText}`
+          : `Reversal for ${sale.invoice_number}`,
         user.id,
         nowIso,
       ),
@@ -642,7 +647,7 @@ saleRoutes.post('/:id/refund', requireRole('owner', 'manager'), async (c) => {
       action: auditAction,
       entityType: 'sale',
       entityId: sale.invoice_number,
-      details: { reason: parsed.data.reason, restored_items: items.length },
+      details: { reason: reasonText, restored_items: items.length },
       ipAddress: ip,
     }),
   );

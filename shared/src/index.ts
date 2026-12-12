@@ -106,7 +106,7 @@ export const createSaleSchema = z.object({
 
 export const refundSaleSchema = z.object({
   action: z.enum(['refund', 'cancel']),
-  reason: z.string().trim().min(2, 'Reason is required').max(300),
+  reason: z.string().trim().max(300).optional().nullable(),
 });
 
 export const recordPaymentSchema = z.object({
