@@ -161,10 +161,18 @@ CREATE TABLE IF NOT EXISTS purchase_items (
   created_at TEXT NOT NULL DEFAULT (strftime('%Y-%m-%dT%H:%M:%fZ', 'now'))
 );
 
+CREATE TABLE IF NOT EXISTS expense_categories (
+  id INTEGER PRIMARY KEY AUTOINCREMENT,
+  name TEXT NOT NULL UNIQUE COLLATE NOCASE,
+  description TEXT,
+  created_at TEXT NOT NULL DEFAULT (strftime('%Y-%m-%dT%H:%M:%fZ', 'now')),
+  updated_at TEXT NOT NULL DEFAULT (strftime('%Y-%m-%dT%H:%M:%fZ', 'now'))
+);
+
 CREATE TABLE IF NOT EXISTS expenses (
   id INTEGER PRIMARY KEY AUTOINCREMENT,
   title TEXT NOT NULL,
-  category TEXT NOT NULL CHECK (category IN ('Rent', 'Electricity', 'Internet', 'Transportation', 'Packaging', 'Marketing', 'Salaries', 'Maintenance', 'Miscellaneous')),
+  category TEXT NOT NULL,
   amount_paise INTEGER NOT NULL CHECK (amount_paise > 0),
   expense_date TEXT NOT NULL,
   payment_method TEXT NOT NULL CHECK (payment_method IN ('cash', 'upi', 'card', 'bank_transfer', 'other')),
@@ -228,3 +236,14 @@ INSERT OR IGNORE INTO app_settings (key, value) VALUES
 
 INSERT OR IGNORE INTO categories (name, description) VALUES
   ('General', 'General merchandise and standard products');
+
+INSERT OR IGNORE INTO expense_categories (name, description) VALUES
+  ('Rent', 'Premises and facility rent'),
+  ('Electricity', 'Power and electricity bills'),
+  ('Internet', 'Internet and telecom services'),
+  ('Transportation', 'Delivery, freight, and travel'),
+  ('Packaging', 'Boxes, tape, bags, and packing supplies'),
+  ('Marketing', 'Advertising and promotional spend'),
+  ('Salaries', 'Staff payroll and wages'),
+  ('Maintenance', 'Repairs and equipment upkeep'),
+  ('Miscellaneous', 'Other general operating expenses');

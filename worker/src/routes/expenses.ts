@@ -1,8 +1,9 @@
 import { Hono } from 'hono';
-import { EXPENSE_CATEGORIES, expenseSchema } from '@bizops/shared';
+import { categorySchema, expenseSchema } from '@bizops/shared';
 import type { AppContextEnv } from '../types';
 import { requireAuth, requireRole } from '../middleware/auth';
 import { buildAuditStatement } from '../lib/audit';
+import { ensureCustomExpenseCategoriesReady } from '../lib/schema';
 import {
   parsePositiveIntId,
   sanitizeCsvLikeSearch,
@@ -11,7 +12,158 @@ import {
 
 export const expenseRoutes = new Hono<AppContextEnv>();
 
-expenseRoutes.use('*', requireAuth, requireRole('owner', 'manager'));
+expenseRoutes.use('*', requireAuth, requireRole('owner', 'manager'), async (c, next) => {
+  await ensureCustomExpenseCategoriesReady(c.env.DB);
+  await next();
+});
+
+expenseRoutes.get('/categories', async (c) => {
+  const { results } = await c.env.DB.prepare(
+    `SELECT ec.*, COUNT(e.id) AS expense_count
+     FROM expense_categories ec
+     LEFT JOIN expenses e ON e.category = ec.name COLLATE NOCASE
+     GROUP BY ec.id
+     ORDER BY ec.name ASC`,
+  ).all();
+  return c.json({ categories: results });
+});
+
+expenseRoutes.post('/categories', async (c) => {
+  const body = await c.req.json().catch(() => null);
+  const parsed = categorySchema.safeParse(body);
+  if (!parsed.success) {
+    return c.json({ error: parsed.error.issues[0]?.message ?? 'Invalid category' }, 400);
+  }
+
+  const user = c.get('user');
+  const ip = c.get('clientIp');
+  const nowIso = new Date().toISOString();
+
+  try {
+    const res = await c.env.DB.prepare(
+      `INSERT INTO expense_categories (name, description, created_at, updated_at)
+       VALUES (?1, ?2, ?3, ?3)`,
+    )
+      .bind(parsed.data.name, parsed.data.description ?? null, nowIso)
+      .run();
+
+    const id = res.meta.last_row_id;
+    await buildAuditStatement(c.env.DB, {
+      userId: user.id,
+      username: user.username,
+      action: 'EXPENSE_CATEGORY_CREATED',
+      entityType: 'expense_category',
+      entityId: id,
+      details: { name: parsed.data.name },
+      ipAddress: ip,
+    }).run();
+
+    const category = await c.env.DB.prepare('SELECT * FROM expense_categories WHERE id = ?1')
+      .bind(id)
+      .first();
+    return c.json({ category }, 201);
+  } catch (err) {
+    const msg = err instanceof Error ? err.message : '';
+    if (msg.includes('UNIQUE')) {
+      return c.json({ error: 'An expense category with that name already exists' }, 409);
+    }
+    throw err;
+  }
+});
+
+expenseRoutes.put('/categories/:id', async (c) => {
+  const id = parsePositiveIntId(c.req.param('id'));
+  if (!id) return c.json({ error: 'Invalid category ID' }, 400);
+
+  const existing = await c.env.DB.prepare('SELECT id, name FROM expense_categories WHERE id = ?1')
+    .bind(id)
+    .first<{ id: number; name: string }>();
+  if (!existing) return c.json({ error: 'Expense category not found' }, 404);
+
+  const body = await c.req.json().catch(() => null);
+  const parsed = categorySchema.safeParse(body);
+  if (!parsed.success) {
+    return c.json({ error: parsed.error.issues[0]?.message ?? 'Invalid category' }, 400);
+  }
+
+  const user = c.get('user');
+  const ip = c.get('clientIp');
+  const nowIso = new Date().toISOString();
+
+  try {
+    await c.env.DB.batch([
+      c.env.DB.prepare(
+        'UPDATE expense_categories SET name = ?1, description = ?2, updated_at = ?3 WHERE id = ?4',
+      ).bind(parsed.data.name, parsed.data.description ?? null, nowIso, id),
+      c.env.DB.prepare(
+        'UPDATE expenses SET category = ?1, updated_at = ?2 WHERE category = ?3 COLLATE NOCASE',
+      ).bind(parsed.data.name, nowIso, existing.name),
+      buildAuditStatement(c.env.DB, {
+        userId: user.id,
+        username: user.username,
+        action: 'EXPENSE_CATEGORY_UPDATED',
+        entityType: 'expense_category',
+        entityId: id,
+        details: { from: existing.name, to: parsed.data.name },
+        ipAddress: ip,
+      }),
+    ]);
+
+    const category = await c.env.DB.prepare('SELECT * FROM expense_categories WHERE id = ?1')
+      .bind(id)
+      .first();
+    return c.json({ category });
+  } catch (err) {
+    const msg = err instanceof Error ? err.message : '';
+    if (msg.includes('UNIQUE')) {
+      return c.json({ error: 'An expense category with that name already exists' }, 409);
+    }
+    throw err;
+  }
+});
+
+expenseRoutes.delete('/categories/:id', async (c) => {
+  const id = parsePositiveIntId(c.req.param('id'));
+  if (!id) return c.json({ error: 'Invalid category ID' }, 400);
+
+  const existing = await c.env.DB.prepare('SELECT id, name FROM expense_categories WHERE id = ?1')
+    .bind(id)
+    .first<{ id: number; name: string }>();
+  if (!existing) return c.json({ error: 'Expense category not found' }, 404);
+
+  const used = await c.env.DB.prepare(
+    'SELECT COUNT(*) AS cnt FROM expenses WHERE category = ?1 COLLATE NOCASE',
+  )
+    .bind(existing.name)
+    .first<{ cnt: number }>();
+
+  if ((used?.cnt ?? 0) > 0) {
+    return c.json(
+      {
+        error: `Cannot delete "${existing.name}" because ${used?.cnt} expense(s) use it. Rename it instead.`,
+      },
+      409,
+    );
+  }
+
+  const user = c.get('user');
+  const ip = c.get('clientIp');
+
+  await c.env.DB.batch([
+    c.env.DB.prepare('DELETE FROM expense_categories WHERE id = ?1').bind(id),
+    buildAuditStatement(c.env.DB, {
+      userId: user.id,
+      username: user.username,
+      action: 'EXPENSE_CATEGORY_DELETED',
+      entityType: 'expense_category',
+      entityId: id,
+      details: { name: existing.name },
+      ipAddress: ip,
+    }),
+  ]);
+
+  return c.json({ ok: true });
+});
 
 expenseRoutes.get('/', async (c) => {
   const search = sanitizeCsvLikeSearch(c.req.query('search'));
@@ -27,9 +179,9 @@ expenseRoutes.get('/', async (c) => {
     const idx = params.length;
     where.push(`(e.title LIKE ?${idx} OR COALESCE(e.description, '') LIKE ?${idx})`);
   }
-  if (category && category !== 'all' && (EXPENSE_CATEGORIES as readonly string[]).includes(category)) {
+  if (category && category !== 'all') {
     params.push(category);
-    where.push(`e.category = ?${params.length}`);
+    where.push(`e.category = ?${params.length} COLLATE NOCASE`);
   }
   if (dateFrom && /^\d{4}-\d{2}-\d{2}$/.test(dateFrom)) {
     params.push(dateFrom);
@@ -157,15 +309,21 @@ expenseRoutes.post('/', async (c) => {
     .run();
 
   const id = res.meta.last_row_id;
-  await buildAuditStatement(c.env.DB, {
-    userId: user.id,
-    username: user.username,
-    action: 'EXPENSE_CREATED',
-    entityType: 'expense',
-    entityId: id,
-    details: { title: d.title, category: d.category, amount_paise: d.amount_paise },
-    ipAddress: ip,
-  }).run();
+  await c.env.DB.batch([
+    c.env.DB.prepare(
+      `INSERT OR IGNORE INTO expense_categories (name, created_at, updated_at)
+       VALUES (?1, ?2, ?2)`,
+    ).bind(d.category, nowIso),
+    buildAuditStatement(c.env.DB, {
+      userId: user.id,
+      username: user.username,
+      action: 'EXPENSE_CREATED',
+      entityType: 'expense',
+      entityId: id,
+      details: { title: d.title, category: d.category, amount_paise: d.amount_paise },
+      ipAddress: ip,
+    }),
+  ]);
 
   const created = await c.env.DB.prepare(
     `SELECT id, title, category, amount_paise, expense_date, payment_method, description, receipt_name, receipt_mime,
@@ -223,6 +381,10 @@ expenseRoutes.put('/:id', async (c) => {
   const d = parsed.data;
 
   await c.env.DB.batch([
+    c.env.DB.prepare(
+      `INSERT OR IGNORE INTO expense_categories (name, created_at, updated_at)
+       VALUES (?1, ?2, ?2)`,
+    ).bind(d.category, nowIso),
     c.env.DB.prepare(
       `UPDATE expenses
        SET title = ?1, category = ?2, amount_paise = ?3, expense_date = ?4, payment_method = ?5,

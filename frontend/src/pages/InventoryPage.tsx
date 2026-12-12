@@ -6,6 +6,7 @@ import {
   History,
   Plus,
   RotateCcw,
+  Tag,
   Trash2,
 } from 'lucide-react';
 import { apiRequest } from '../lib/api';
@@ -47,6 +48,7 @@ interface Category {
   id: number;
   name: string;
   description: string | null;
+  product_count?: number;
 }
 
 interface Supplier {
@@ -102,9 +104,12 @@ export function InventoryPage({ globalSearch }: { globalSearch: string }) {
   const [imageData, setImageData] = useState<string | null>(null);
   const [saving, setSaving] = useState(false);
 
-  // Category quick add
+  // Category quick add & management modal
   const [newCategoryName, setNewCategoryName] = useState('');
   const [addingCat, setAddingCat] = useState(false);
+  const [catManagerOpen, setCatManagerOpen] = useState(false);
+  const [catEditId, setCatEditId] = useState<number | null>(null);
+  const [catEditName, setCatEditName] = useState('');
 
   // Stock Adjustment Modal
   const [adjustProduct, setAdjustProduct] = useState<Product | null>(null);
@@ -242,16 +247,50 @@ export function InventoryPage({ globalSearch }: { globalSearch: string }) {
   const handleAddCategory = async () => {
     if (!newCategoryName.trim()) return;
     setAddingCat(true);
+    setError('');
     try {
       const res = await apiRequest<{ category: Category }>('/api/products/categories', {
         method: 'POST',
         body: JSON.stringify({ name: newCategoryName.trim() }),
       });
       setNewCategoryName('');
-      setCategories((prev) => [...prev, res.category]);
+      setCategories((prev) => [...prev, { ...res.category, product_count: 0 }]);
       setCategoryId(String(res.category.id));
     } catch (err) {
       setError(err instanceof Error ? err.message : 'Failed to add category');
+    } finally {
+      setAddingCat(false);
+    }
+  };
+
+  const handleRenameCategory = async (id: number) => {
+    if (!catEditName.trim()) return;
+    setAddingCat(true);
+    setError('');
+    try {
+      await apiRequest(`/api/products/categories/${id}`, {
+        method: 'PUT',
+        body: JSON.stringify({ name: catEditName.trim() }),
+      });
+      setCatEditId(null);
+      setCatEditName('');
+      await loadData();
+    } catch (err) {
+      setError(err instanceof Error ? err.message : 'Failed to rename category');
+    } finally {
+      setAddingCat(false);
+    }
+  };
+
+  const handleDeleteCategory = async (id: number) => {
+    setAddingCat(true);
+    setError('');
+    try {
+      await apiRequest(`/api/products/categories/${id}`, { method: 'DELETE' });
+      if (categoryFilter === String(id)) setCategoryFilter('all');
+      await loadData();
+    } catch (err) {
+      setError(err instanceof Error ? err.message : 'Failed to delete category');
     } finally {
       setAddingCat(false);
     }
@@ -330,6 +369,14 @@ export function InventoryPage({ globalSearch }: { globalSearch: string }) {
         <div className="flex flex-wrap items-center gap-2">
           {canManage && (
             <>
+              <button
+                type="button"
+                onClick={() => setCatManagerOpen(true)}
+                className="inline-flex items-center gap-1.5 rounded-lg border border-slate-300 bg-white px-3.5 py-2 text-sm font-medium text-slate-700 hover:bg-slate-50"
+              >
+                <Tag className="h-4 w-4" />
+                Categories
+              </button>
               <button
                 type="button"
                 onClick={() => void openMovements()}
@@ -898,6 +945,105 @@ export function InventoryPage({ globalSearch }: { globalSearch: string }) {
             </table>
           </div>
         )}
+      </Modal>
+
+      {/* Manage Custom Categories Modal */}
+      <Modal
+        open={catManagerOpen}
+        onClose={() => {
+          setCatManagerOpen(false);
+          setCatEditId(null);
+        }}
+        title="Custom Product Categories"
+        subtitle="Add, rename, or remove inventory categories"
+        maxWidth="max-w-lg"
+      >
+        <div className="space-y-4">
+          <div className="flex gap-2">
+            <input
+              type="text"
+              value={newCategoryName}
+              onChange={(e) => setNewCategoryName(e.target.value)}
+              placeholder="New category name..."
+              className="flex-1 rounded-lg border border-slate-300 px-3 py-2 text-sm"
+            />
+            <button
+              type="button"
+              disabled={addingCat || !newCategoryName.trim()}
+              onClick={() => void handleAddCategory()}
+              className="rounded-lg bg-slate-900 px-4 py-2 text-sm font-medium text-white hover:bg-slate-800 disabled:opacity-50"
+            >
+              Add
+            </button>
+          </div>
+
+          <div className="divide-y divide-slate-100 rounded-xl border border-slate-200">
+            {categories.length === 0 ? (
+              <p className="p-4 text-center text-xs text-slate-500">No categories yet.</p>
+            ) : (
+              categories.map((c) => (
+                <div key={c.id} className="flex items-center justify-between gap-2 px-3.5 py-2.5">
+                  {catEditId === c.id ? (
+                    <div className="flex flex-1 gap-2">
+                      <input
+                        type="text"
+                        value={catEditName}
+                        onChange={(e) => setCatEditName(e.target.value)}
+                        className="flex-1 rounded-lg border border-slate-300 px-2.5 py-1 text-sm"
+                      />
+                      <button
+                        type="button"
+                        disabled={addingCat}
+                        onClick={() => void handleRenameCategory(c.id)}
+                        className="rounded-lg bg-emerald-600 px-3 py-1 text-xs font-medium text-white"
+                      >
+                        Save
+                      </button>
+                      <button
+                        type="button"
+                        onClick={() => setCatEditId(null)}
+                        className="rounded-lg border border-slate-300 px-2.5 py-1 text-xs"
+                      >
+                        Cancel
+                      </button>
+                    </div>
+                  ) : (
+                    <>
+                      <div>
+                        <p className="text-sm font-medium text-slate-900">{c.name}</p>
+                        <p className="text-[11px] text-slate-400">
+                          {c.product_count ?? 0} active product(s)
+                        </p>
+                      </div>
+                      <div className="flex items-center gap-1">
+                        <button
+                          type="button"
+                          onClick={() => {
+                            setCatEditId(c.id);
+                            setCatEditName(c.name);
+                          }}
+                          title="Rename category"
+                          className="rounded-lg p-1.5 text-slate-600 hover:bg-slate-100"
+                        >
+                          <Edit3 className="h-4 w-4" />
+                        </button>
+                        <button
+                          type="button"
+                          disabled={addingCat}
+                          onClick={() => void handleDeleteCategory(c.id)}
+                          title="Delete category"
+                          className="rounded-lg p-1.5 text-rose-600 hover:bg-rose-50"
+                        >
+                          <Trash2 className="h-4 w-4" />
+                        </button>
+                      </div>
+                    </>
+                  )}
+                </div>
+              ))
+            )}
+          </div>
+        </div>
       </Modal>
 
       <ConfirmDialog

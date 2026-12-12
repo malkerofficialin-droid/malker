@@ -150,10 +150,17 @@ const SCHEMA_STATEMENTS: string[] = [
     line_total_paise INTEGER NOT NULL CHECK (line_total_paise >= 0),
     created_at TEXT NOT NULL DEFAULT (strftime('%Y-%m-%dT%H:%M:%fZ', 'now'))
   )`,
+  `CREATE TABLE IF NOT EXISTS expense_categories (
+    id INTEGER PRIMARY KEY AUTOINCREMENT,
+    name TEXT NOT NULL UNIQUE COLLATE NOCASE,
+    description TEXT,
+    created_at TEXT NOT NULL DEFAULT (strftime('%Y-%m-%dT%H:%M:%fZ', 'now')),
+    updated_at TEXT NOT NULL DEFAULT (strftime('%Y-%m-%dT%H:%M:%fZ', 'now'))
+  )`,
   `CREATE TABLE IF NOT EXISTS expenses (
     id INTEGER PRIMARY KEY AUTOINCREMENT,
     title TEXT NOT NULL,
-    category TEXT NOT NULL CHECK (category IN ('Rent', 'Electricity', 'Internet', 'Transportation', 'Packaging', 'Marketing', 'Salaries', 'Maintenance', 'Miscellaneous')),
+    category TEXT NOT NULL,
     amount_paise INTEGER NOT NULL CHECK (amount_paise > 0),
     expense_date TEXT NOT NULL,
     payment_method TEXT NOT NULL CHECK (payment_method IN ('cash', 'upi', 'card', 'bank_transfer', 'other')),
@@ -212,6 +219,16 @@ const SCHEMA_STATEMENTS: string[] = [
     ('equal_access_mode', '1')`,
   `INSERT OR IGNORE INTO categories (name, description) VALUES
     ('General', 'General merchandise and standard products')`,
+  `INSERT OR IGNORE INTO expense_categories (name, description) VALUES
+    ('Rent', 'Premises and facility rent'),
+    ('Electricity', 'Power and electricity bills'),
+    ('Internet', 'Internet and telecom services'),
+    ('Transportation', 'Delivery, freight, and travel'),
+    ('Packaging', 'Boxes, tape, bags, and packing supplies'),
+    ('Marketing', 'Advertising and promotional spend'),
+    ('Salaries', 'Staff payroll and wages'),
+    ('Maintenance', 'Repairs and equipment upkeep'),
+    ('Miscellaneous', 'Other general operating expenses')`,
   `CREATE TRIGGER IF NOT EXISTS prevent_negative_stock
    BEFORE UPDATE OF stock_quantity ON products
    FOR EACH ROW
@@ -260,4 +277,58 @@ const SCHEMA_STATEMENTS: string[] = [
 
 export async function ensureSchemaInitialized(db: D1Database): Promise<void> {
   await db.batch(SCHEMA_STATEMENTS.map((sql) => db.prepare(sql)));
+}
+
+export async function ensureCustomExpenseCategoriesReady(db: D1Database): Promise<void> {
+  const statements: D1PreparedStatement[] = [
+    db.prepare(`CREATE TABLE IF NOT EXISTS expense_categories (
+      id INTEGER PRIMARY KEY AUTOINCREMENT,
+      name TEXT NOT NULL UNIQUE COLLATE NOCASE,
+      description TEXT,
+      created_at TEXT NOT NULL DEFAULT (strftime('%Y-%m-%dT%H:%M:%fZ', 'now')),
+      updated_at TEXT NOT NULL DEFAULT (strftime('%Y-%m-%dT%H:%M:%fZ', 'now'))
+    )`),
+    db.prepare(`INSERT OR IGNORE INTO expense_categories (name, description) VALUES
+      ('Rent', 'Premises and facility rent'),
+      ('Electricity', 'Power and electricity bills'),
+      ('Internet', 'Internet and telecom services'),
+      ('Transportation', 'Delivery, freight, and travel'),
+      ('Packaging', 'Boxes, tape, bags, and packing supplies'),
+      ('Marketing', 'Advertising and promotional spend'),
+      ('Salaries', 'Staff payroll and wages'),
+      ('Maintenance', 'Repairs and equipment upkeep'),
+      ('Miscellaneous', 'Other general operating expenses')`),
+  ];
+
+  const tableRow = await db
+    .prepare("SELECT sql FROM sqlite_master WHERE type = 'table' AND name = 'expenses'")
+    .first<{ sql: string | null }>();
+
+  if (tableRow?.sql && tableRow.sql.includes('CHECK (category IN')) {
+    statements.push(
+      db.prepare(`CREATE TABLE expenses_migrated (
+        id INTEGER PRIMARY KEY AUTOINCREMENT,
+        title TEXT NOT NULL,
+        category TEXT NOT NULL,
+        amount_paise INTEGER NOT NULL CHECK (amount_paise > 0),
+        expense_date TEXT NOT NULL,
+        payment_method TEXT NOT NULL CHECK (payment_method IN ('cash', 'upi', 'card', 'bank_transfer', 'other')),
+        description TEXT,
+        receipt_data TEXT,
+        receipt_name TEXT,
+        receipt_mime TEXT,
+        recorded_by INTEGER NOT NULL REFERENCES users(id),
+        created_at TEXT NOT NULL DEFAULT (strftime('%Y-%m-%dT%H:%M:%fZ', 'now')),
+        updated_at TEXT NOT NULL DEFAULT (strftime('%Y-%m-%dT%H:%M:%fZ', 'now'))
+      )`),
+      db.prepare('INSERT INTO expenses_migrated SELECT * FROM expenses'),
+      db.prepare('DROP TABLE expenses'),
+      db.prepare('ALTER TABLE expenses_migrated RENAME TO expenses'),
+      db.prepare(
+        'CREATE INDEX IF NOT EXISTS idx_expenses_date_category ON expenses(expense_date, category)',
+      ),
+    );
+  }
+
+  await db.batch(statements);
 }

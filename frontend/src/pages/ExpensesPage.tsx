@@ -1,6 +1,6 @@
 import { useCallback, useEffect, useState } from 'react';
-import { Download, Edit3, FileText, Plus, Trash2 } from 'lucide-react';
-import { EXPENSE_CATEGORIES, EXPENSE_PAYMENT_METHODS } from '@bizops/shared';
+import { Download, Edit3, FileText, Plus, Tag, Trash2 } from 'lucide-react';
+import { EXPENSE_PAYMENT_METHODS } from '@bizops/shared';
 import {
   Bar,
   BarChart,
@@ -26,7 +26,7 @@ import { ConfirmDialog, EmptyState, LoadingSkeleton, Modal } from '../components
 interface ExpenseRow {
   id: number;
   title: string;
-  category: (typeof EXPENSE_CATEGORIES)[number];
+  category: string;
   amount_paise: number;
   expense_date: string;
   payment_method: (typeof EXPENSE_PAYMENT_METHODS)[number];
@@ -37,9 +37,17 @@ interface ExpenseRow {
   recorded_by_name: string;
 }
 
+interface ExpenseCategoryItem {
+  id: number;
+  name: string;
+  description: string | null;
+  expense_count?: number;
+}
+
 export function ExpensesPage({ globalSearch }: { globalSearch: string }) {
   const { user } = useAuth();
   const [expenses, setExpenses] = useState<ExpenseRow[]>([]);
+  const [categories, setCategories] = useState<ExpenseCategoryItem[]>([]);
   const [byCategory, setByCategory] = useState<
     Array<{ category: string; count: number; total_paise: number }>
   >([]);
@@ -54,7 +62,12 @@ export function ExpensesPage({ globalSearch }: { globalSearch: string }) {
   const [formOpen, setFormOpen] = useState(false);
   const [editing, setEditing] = useState<ExpenseRow | null>(null);
   const [title, setTitle] = useState('');
-  const [category, setCategory] = useState<(typeof EXPENSE_CATEGORIES)[number]>('Miscellaneous');
+  const [category, setCategory] = useState('Miscellaneous');
+  const [newCategoryName, setNewCategoryName] = useState('');
+  const [addingCat, setAddingCat] = useState(false);
+  const [catManagerOpen, setCatManagerOpen] = useState(false);
+  const [catEditId, setCatEditId] = useState<number | null>(null);
+  const [catEditName, setCatEditName] = useState('');
   const [amountRupees, setAmountRupees] = useState('');
   const [expenseDate, setExpenseDate] = useState(todayIsoDate());
   const [paymentMethod, setPaymentMethod] =
@@ -81,14 +94,18 @@ export function ExpensesPage({ globalSearch }: { globalSearch: string }) {
       if (dateFrom) qs.set('date_from', dateFrom);
       if (dateTo) qs.set('date_to', dateTo);
 
-      const res = await apiRequest<{
-        expenses: ExpenseRow[];
-        byCategory: typeof byCategory;
-        byMonth: typeof byMonth;
-      }>(`/api/expenses?${qs.toString()}`);
+      const [res, catRes] = await Promise.all([
+        apiRequest<{
+          expenses: ExpenseRow[];
+          byCategory: typeof byCategory;
+          byMonth: typeof byMonth;
+        }>(`/api/expenses?${qs.toString()}`),
+        apiRequest<{ categories: ExpenseCategoryItem[] }>('/api/expenses/categories'),
+      ]);
       setExpenses(res.expenses);
       setByCategory(res.byCategory);
       setByMonth(res.byMonth);
+      setCategories(catRes.categories);
     } catch (err) {
       setError(err instanceof Error ? err.message : 'Failed to load expenses');
     } finally {
@@ -103,7 +120,7 @@ export function ExpensesPage({ globalSearch }: { globalSearch: string }) {
   const openCreate = () => {
     setEditing(null);
     setTitle('');
-    setCategory('Miscellaneous');
+    setCategory(categories[0]?.name ?? 'Miscellaneous');
     setAmountRupees('');
     setExpenseDate(todayIsoDate());
     setPaymentMethod('cash');
@@ -111,6 +128,58 @@ export function ExpensesPage({ globalSearch }: { globalSearch: string }) {
     setReceiptData(undefined);
     setReceiptName(null);
     setFormOpen(true);
+  };
+
+  const handleAddCategory = async () => {
+    if (!newCategoryName.trim()) return;
+    setAddingCat(true);
+    setError('');
+    try {
+      const res = await apiRequest<{ category: ExpenseCategoryItem }>('/api/expenses/categories', {
+        method: 'POST',
+        body: JSON.stringify({ name: newCategoryName.trim() }),
+      });
+      setNewCategoryName('');
+      setCategories((prev) => [...prev, { ...res.category, expense_count: 0 }]);
+      setCategory(res.category.name);
+    } catch (err) {
+      setError(err instanceof Error ? err.message : 'Failed to add expense category');
+    } finally {
+      setAddingCat(false);
+    }
+  };
+
+  const handleRenameCategory = async (id: number) => {
+    if (!catEditName.trim()) return;
+    setAddingCat(true);
+    setError('');
+    try {
+      await apiRequest(`/api/expenses/categories/${id}`, {
+        method: 'PUT',
+        body: JSON.stringify({ name: catEditName.trim() }),
+      });
+      setCatEditId(null);
+      setCatEditName('');
+      await loadData();
+    } catch (err) {
+      setError(err instanceof Error ? err.message : 'Failed to rename category');
+    } finally {
+      setAddingCat(false);
+    }
+  };
+
+  const handleDeleteCategory = async (id: number, name: string) => {
+    setAddingCat(true);
+    setError('');
+    try {
+      await apiRequest(`/api/expenses/categories/${id}`, { method: 'DELETE' });
+      if (categoryFilter === name) setCategoryFilter('all');
+      await loadData();
+    } catch (err) {
+      setError(err instanceof Error ? err.message : 'Failed to delete category');
+    } finally {
+      setAddingCat(false);
+    }
   };
 
   const openEdit = (eRow: ExpenseRow) => {
@@ -267,6 +336,14 @@ export function ExpensesPage({ globalSearch }: { globalSearch: string }) {
           </button>
           <button
             type="button"
+            onClick={() => setCatManagerOpen(true)}
+            className="inline-flex items-center gap-1.5 rounded-lg border border-slate-300 bg-white px-3 py-2 text-xs font-medium text-slate-700 hover:bg-slate-50"
+          >
+            <Tag className="h-3.5 w-3.5" />
+            Categories
+          </button>
+          <button
+            type="button"
             onClick={openCreate}
             className="inline-flex items-center gap-1.5 rounded-lg bg-slate-900 px-4 py-2 text-sm font-medium text-white hover:bg-slate-800"
           >
@@ -285,9 +362,9 @@ export function ExpensesPage({ globalSearch }: { globalSearch: string }) {
             className="rounded-lg border border-slate-300 px-3 py-1.5 text-xs text-slate-700"
           >
             <option value="all">All Categories</option>
-            {EXPENSE_CATEGORIES.map((c) => (
-              <option key={c} value={c}>
-                {c}
+            {categories.map((c) => (
+              <option key={c.id} value={c.name}>
+                {c.name}
               </option>
             ))}
           </select>
@@ -462,15 +539,32 @@ export function ExpensesPage({ globalSearch }: { globalSearch: string }) {
               <label className="block text-xs font-semibold text-slate-700">Category *</label>
               <select
                 value={category}
-                onChange={(e) => setCategory(e.target.value as (typeof EXPENSE_CATEGORIES)[number])}
+                onChange={(e) => setCategory(e.target.value)}
                 className="mt-1 w-full rounded-lg border border-slate-300 px-3 py-2 text-sm"
               >
-                {EXPENSE_CATEGORIES.map((c) => (
-                  <option key={c} value={c}>
-                    {c}
+                {categories.map((c) => (
+                  <option key={c.id} value={c.name}>
+                    {c.name}
                   </option>
                 ))}
               </select>
+              <div className="mt-1.5 flex gap-1.5">
+                <input
+                  type="text"
+                  value={newCategoryName}
+                  onChange={(e) => setNewCategoryName(e.target.value)}
+                  placeholder="Quick add custom category..."
+                  className="flex-1 rounded-lg border border-slate-200 px-2.5 py-1 text-xs"
+                />
+                <button
+                  type="button"
+                  disabled={addingCat || !newCategoryName.trim()}
+                  onClick={() => void handleAddCategory()}
+                  className="rounded-lg bg-slate-100 px-2.5 py-1 text-xs font-medium text-slate-700 hover:bg-slate-200 disabled:opacity-50"
+                >
+                  Add
+                </button>
+              </div>
             </div>
           </div>
 
@@ -577,6 +671,100 @@ export function ExpensesPage({ globalSearch }: { globalSearch: string }) {
               className="mx-auto max-h-[70vh] rounded-lg border border-slate-200 object-contain"
             />
           ))}
+      </Modal>
+
+      <Modal
+        open={catManagerOpen}
+        onClose={() => {
+          setCatManagerOpen(false);
+          setCatEditId(null);
+        }}
+        title="Custom Expense Categories"
+        subtitle="Add, rename, or delete expense categories"
+        maxWidth="max-w-lg"
+      >
+        <div className="space-y-4">
+          <div className="flex gap-2">
+            <input
+              type="text"
+              value={newCategoryName}
+              onChange={(e) => setNewCategoryName(e.target.value)}
+              placeholder="New expense category (e.g., Fuel, Software)..."
+              className="flex-1 rounded-lg border border-slate-300 px-3 py-2 text-sm"
+            />
+            <button
+              type="button"
+              disabled={addingCat || !newCategoryName.trim()}
+              onClick={() => void handleAddCategory()}
+              className="rounded-lg bg-slate-900 px-4 py-2 text-sm font-medium text-white hover:bg-slate-800 disabled:opacity-50"
+            >
+              Add
+            </button>
+          </div>
+
+          <div className="divide-y divide-slate-100 rounded-xl border border-slate-200">
+            {categories.map((c) => (
+              <div key={c.id} className="flex items-center justify-between gap-2 px-3.5 py-2.5">
+                {catEditId === c.id ? (
+                  <div className="flex flex-1 gap-2">
+                    <input
+                      type="text"
+                      value={catEditName}
+                      onChange={(e) => setCatEditName(e.target.value)}
+                      className="flex-1 rounded-lg border border-slate-300 px-2.5 py-1 text-sm"
+                    />
+                    <button
+                      type="button"
+                      disabled={addingCat}
+                      onClick={() => void handleRenameCategory(c.id)}
+                      className="rounded-lg bg-emerald-600 px-3 py-1 text-xs font-medium text-white"
+                    >
+                      Save
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() => setCatEditId(null)}
+                      className="rounded-lg border border-slate-300 px-2.5 py-1 text-xs"
+                    >
+                      Cancel
+                    </button>
+                  </div>
+                ) : (
+                  <>
+                    <div>
+                      <p className="text-sm font-medium text-slate-900">{c.name}</p>
+                      <p className="text-[11px] text-slate-400">
+                        {c.expense_count ?? 0} expense(s)
+                      </p>
+                    </div>
+                    <div className="flex items-center gap-1">
+                      <button
+                        type="button"
+                        onClick={() => {
+                          setCatEditId(c.id);
+                          setCatEditName(c.name);
+                        }}
+                        title="Rename category"
+                        className="rounded-lg p-1.5 text-slate-600 hover:bg-slate-100"
+                      >
+                        <Edit3 className="h-4 w-4" />
+                      </button>
+                      <button
+                        type="button"
+                        disabled={addingCat}
+                        onClick={() => void handleDeleteCategory(c.id, c.name)}
+                        title="Delete category"
+                        className="rounded-lg p-1.5 text-rose-600 hover:bg-rose-50"
+                      >
+                        <Trash2 className="h-4 w-4" />
+                      </button>
+                    </div>
+                  </>
+                )}
+              </div>
+            ))}
+          </div>
+        </div>
       </Modal>
 
       <ConfirmDialog

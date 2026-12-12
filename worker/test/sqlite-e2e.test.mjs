@@ -6,6 +6,7 @@ import { DatabaseSync } from 'node:sqlite';
 import { hashPassword, verifyPassword, sha256Hex, generateRandomToken } from '../src/lib/crypto.ts';
 import { validateProductImage, validateReceiptAttachment } from '../src/lib/validation.ts';
 import { ensureThreeUsersInitialized } from '../src/lib/bootstrap.ts';
+import { ensureCustomExpenseCategoriesReady } from '../src/lib/schema.ts';
 import { buildSessionCookie, parseCookies } from '../src/lib/cookies.ts';
 
 /**
@@ -344,4 +345,45 @@ test('Auto-schema bootstrap works on a completely empty D1 database', async () =
   assert.equal(countRow.cnt, 3);
   const catRow = await blankDb.prepare('SELECT name FROM categories').first();
   assert.equal(catRow.name, 'General');
+});
+
+test('Custom expense categories migration removes legacy CHECK constraint cleanly', async () => {
+  const legacySqlite = new DatabaseSync(':memory:');
+  legacySqlite.exec(`
+    CREATE TABLE users (id INTEGER PRIMARY KEY, username TEXT);
+    INSERT INTO users (id, username) VALUES (1, 'owner');
+    CREATE TABLE expenses (
+      id INTEGER PRIMARY KEY AUTOINCREMENT,
+      title TEXT NOT NULL,
+      category TEXT NOT NULL CHECK (category IN ('Rent', 'Miscellaneous')),
+      amount_paise INTEGER NOT NULL CHECK (amount_paise > 0),
+      expense_date TEXT NOT NULL,
+      payment_method TEXT NOT NULL CHECK (payment_method IN ('cash', 'upi', 'card', 'bank_transfer', 'other')),
+      description TEXT,
+      receipt_data TEXT,
+      receipt_name TEXT,
+      receipt_mime TEXT,
+      recorded_by INTEGER NOT NULL REFERENCES users(id),
+      created_at TEXT NOT NULL DEFAULT '2026-12-12T00:00:00Z',
+      updated_at TEXT NOT NULL DEFAULT '2026-12-12T00:00:00Z'
+    );
+    INSERT INTO expenses (title, category, amount_paise, expense_date, payment_method, recorded_by)
+    VALUES ('Office Rent', 'Rent', 100000, '2026-12-12', 'upi', 1);
+  `);
+  const legacyDb = createD1Shim(legacySqlite);
+
+  await ensureCustomExpenseCategoriesReady(legacyDb);
+
+  // Inserting a custom category must now succeed while preserving existing row
+  await legacyDb
+    .prepare(
+      `INSERT INTO expenses (title, category, amount_paise, expense_date, payment_method, recorded_by)
+       VALUES ('Cloudflare Workers', 'Cloud Hosting', 50000, '2026-12-12', 'card', 1)`,
+    )
+    .run();
+
+  const rows = await legacyDb.prepare('SELECT title, category FROM expenses ORDER BY id').all();
+  assert.equal(rows.results.length, 2);
+  assert.equal(rows.results[0].category, 'Rent');
+  assert.equal(rows.results[1].category, 'Cloud Hosting');
 });

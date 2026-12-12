@@ -134,7 +134,7 @@ export const createPurchaseSchema = z.object({
 
 export const expenseSchema = z.object({
   title: z.string().trim().min(1, 'Expense title is required').max(150),
-  category: z.enum(EXPENSE_CATEGORIES),
+  category: z.string().trim().min(1, 'Category is required').max(80),
   amount_paise: z.number().int().positive('Amount must be > 0').max(1_000_000_000),
   expense_date: z.string().regex(/^\d{4}-\d{2}-\d{2}$/, 'Use YYYY-MM-DD format'),
   payment_method: z.enum(EXPENSE_PAYMENT_METHODS),

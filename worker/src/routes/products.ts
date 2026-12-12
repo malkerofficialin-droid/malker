@@ -118,6 +118,35 @@ productRoutes.put('/categories/:id', requireRole('owner', 'manager'), async (c) 
   }
 });
 
+productRoutes.delete('/categories/:id', requireRole('owner', 'manager'), async (c) => {
+  const id = parsePositiveIntId(c.req.param('id'));
+  if (!id) return c.json({ error: 'Invalid category ID' }, 400);
+
+  const existing = await c.env.DB.prepare('SELECT id, name FROM categories WHERE id = ?1')
+    .bind(id)
+    .first<{ id: number; name: string }>();
+  if (!existing) return c.json({ error: 'Category not found' }, 404);
+
+  const user = c.get('user');
+  const ip = c.get('clientIp');
+
+  await c.env.DB.batch([
+    c.env.DB.prepare('UPDATE products SET category_id = NULL WHERE category_id = ?1').bind(id),
+    c.env.DB.prepare('DELETE FROM categories WHERE id = ?1').bind(id),
+    buildAuditStatement(c.env.DB, {
+      userId: user.id,
+      username: user.username,
+      action: 'CATEGORY_DELETED',
+      entityType: 'category',
+      entityId: id,
+      details: { name: existing.name },
+      ipAddress: ip,
+    }),
+  ]);
+
+  return c.json({ ok: true });
+});
+
 productRoutes.get('/movements', requireRole('owner', 'manager'), async (c) => {
   const productIdParam = c.req.query('product_id');
   const limitParam = Math.min(200, Math.max(1, Number(c.req.query('limit') ?? '100') || 100));
