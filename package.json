@@ -1,0 +1,25 @@
+{
+  "name": "internal-business-management",
+  "version": "1.0.0",
+  "private": true,
+  "description": "Internal Business Management & Inventory System built for Cloudflare Workers, D1, Pages, and React.",
+  "workspaces": [
+    "shared",
+    "worker",
+    "frontend"
+  ],
+  "scripts": {
+    "dev": "concurrently \"npm run dev -w worker\" \"npm run dev -w frontend\"",
+    "dev:worker": "npm run dev -w worker",
+    "dev:frontend": "npm run dev -w frontend",
+    "build": "npm run build -w frontend",
+    "typecheck": "npm run typecheck -w worker && npm run typecheck -w frontend",
+    "test": "npm run test -w worker",
+    "db:migrate:local": "npm run db:migrate:local -w worker",
+    "db:migrate:remote": "npm run db:migrate:remote -w worker",
+    "db:seed:local": "npm run db:seed:local -w worker"
+  },
+  "devDependencies": {
+    "concurrently": "^9.1.2"
+  }
+}

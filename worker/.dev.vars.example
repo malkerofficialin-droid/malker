@@ -1,0 +1,17 @@
+# Copy this file to .dev.vars for local development.
+# In production, set these using `wrangler secret put <KEY>`.
+# Never commit .dev.vars to version control.
+
+BOOTSTRAP_OWNER_USERNAME=owner
+BOOTSTRAP_OWNER_PASSWORD=Owner@ChangeMe123!
+BOOTSTRAP_OWNER_NAME=Business Owner
+
+BOOTSTRAP_MANAGER_USERNAME=manager
+BOOTSTRAP_MANAGER_PASSWORD=Manager@ChangeMe123!
+BOOTSTRAP_MANAGER_NAME=Operations Manager
+
+BOOTSTRAP_STAFF_USERNAME=staff
+BOOTSTRAP_STAFF_PASSWORD=Staff@ChangeMe123!
+BOOTSTRAP_STAFF_NAME=Sales Staff
+
+SETUP_SECRET=change-this-local-setup-secret
