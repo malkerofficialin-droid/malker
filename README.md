@@ -17,7 +17,7 @@ All monetary values are stored and calculated in integer minor currency units (*
   - Strict server-side RBAC for the 3 predefined roles (`owner`, `manager`, `staff`).
   - Atomic D1 `db.batch()` transactions with SQLite triggers (`prevent_negative_stock`, `prevent_archived_product_sale`, `prevent_audit_log_update`, `prevent_audit_log_delete`).
 - **`frontend/`** — React + Vite + TypeScript + Tailwind CSS dashboard, POS/sales invoicing (print + PDF download), inventory & stock movements, purchase orders, expense tracking (with validated receipts + CSV/PDF export), suppliers, customers, reports & analytics, audit logs, and settings.
-- **`frontend/functions/api/[[path]].ts`** — Optional Cloudflare Pages Function proxy so `/api/*` can run same-origin against the Worker via a Cloudflare Service Binding (`API_WORKER`) or `WORKER_API_URL`.
+- **`functions/api/[[path]].ts`** (and `frontend/functions/api/[[path]].ts`) — Cloudflare Pages Function proxy so `/api/*` can run same-origin against the Worker via a Cloudflare Service Binding (`API_WORKER`) or `WORKER_API_URL`.
 
 ---
 
@@ -143,7 +143,7 @@ curl -X POST https://your-worker.workers.dev/api/auth/bootstrap \
    - **Build command:** `npm run build`
    - **Build output directory:** `frontend/dist`
 2. **Recommended Same-Origin API Routing:**
-   - The file `frontend/functions/api/[[path]].ts` proxies `/api/*` requests directly from your Pages site to your Worker.
+   - The file `functions/api/[[path]].ts` at the repository root proxies `/api/*` requests directly from your Pages site to your Worker.
    - In Cloudflare Dashboard → **Pages → Settings → Functions → Service bindings**, add a binding named `API_WORKER` pointing to `bizops-worker` (or set `WORKER_API_URL` environment variable to your Worker's `https://...workers.dev` URL).
    - Keeping `/api/*` same-origin allows strict `SameSite=Lax; HttpOnly; Secure` session cookies without cross-site cookie issues.
 3. Alternatively, if calling the Worker directly cross-origin, set `VITE_API_BASE_URL` at build time and configure `ALLOWED_ORIGIN` + `COOKIE_SAMESITE = "None"` on the Worker.
