@@ -154,29 +154,56 @@ export const expenseSchema = z.object({
 });
 
 export const partnerSchema = z.object({
-  name: z.string().trim().min(1, 'Partner name is required').max(120),
+  partner_code: z
+    .string()
+    .trim()
+    .max(32)
+    .regex(/^[A-Za-z0-9_-]+$/, 'Partner ID may only contain letters, numbers, _, -')
+    .optional()
+    .nullable(),
+  name: z.string().trim().min(1, 'Full name is required').max(120),
   phone: z.string().trim().max(30).nullable().optional(),
   email: z.string().trim().email('Invalid email').max(150).or(z.literal('')).nullable().optional(),
-  share_bps: z.number().int().min(0).max(10_000).default(0),
+  joining_date: z.string().regex(/^\d{4}-\d{2}-\d{2}$/, 'Use YYYY-MM-DD format'),
   notes: z.string().trim().max(500).nullable().optional(),
   is_active: z.boolean().optional(),
 });
 
-export const partnerLedgerEntrySchema = z.object({
+export const partnerExpenseSchema = z.object({
   partner_id: z.number().int().positive('Partner is required'),
-  counterparty_partner_id: z.number().int().positive().nullable().optional(),
-  entry_type: z.enum(PARTNER_ENTRY_TYPES),
-  title: z.string().trim().min(1, 'Description/title is required').max(150),
-  category: z.string().trim().max(80).nullable().optional(),
+  transaction_date: z.string().regex(/^\d{4}-\d{2}-\d{2}$/, 'Use YYYY-MM-DD format'),
+  category: z.string().trim().min(1, 'Expense category is required').max(80),
+  description: z.string().trim().min(1, 'Description is required').max(300),
   amount_paise: z.number().int().positive('Amount must be > 0').max(1_000_000_000),
-  entry_date: z.string().regex(/^\d{4}-\d{2}-\d{2}$/, 'Use YYYY-MM-DD format'),
   payment_method: z.enum(EXPENSE_PAYMENT_METHODS),
-  reference_no: z.string().trim().max(100).nullable().optional(),
   notes: z.string().trim().max(600).nullable().optional(),
-  record_in_business_expenses: z.boolean().optional().default(true),
+  approve_immediately: z.boolean().optional().default(true),
   receipt_data: z.string().max(450_000).nullable().optional(),
   receipt_name: z.string().trim().max(150).nullable().optional(),
   receipt_mime: z.string().trim().max(100).nullable().optional(),
+});
+
+export const partnerSettlementSchema = z.object({
+  partner_id: z.number().int().positive('Partner is required'),
+  settlement_date: z.string().regex(/^\d{4}-\d{2}-\d{2}$/, 'Use YYYY-MM-DD format'),
+  settlement_type: z.enum(['partial', 'full']),
+  amount_paise: z.number().int().positive('Amount must be > 0').max(1_000_000_000),
+  payment_method: z.enum(EXPENSE_PAYMENT_METHODS),
+  payment_reference: z.string().trim().min(1, 'Payment reference is required').max(120),
+  notes: z.string().trim().max(500).nullable().optional(),
+});
+
+export const partnerCapitalSchema = z.object({
+  partner_id: z.number().int().positive('Partner is required'),
+  contribution_date: z.string().regex(/^\d{4}-\d{2}-\d{2}$/, 'Use YYYY-MM-DD format'),
+  amount_paise: z.number().int().positive('Amount must be > 0').max(1_000_000_000),
+  payment_method: z.enum(EXPENSE_PAYMENT_METHODS),
+  transaction_reference: z.string().trim().min(1, 'Transaction reference is required').max(120),
+  notes: z.string().trim().max(500).nullable().optional(),
+});
+
+export const partnerReversalSchema = z.object({
+  reason: z.string().trim().max(300).optional().nullable(),
 });
 
 export const updateUserCredentialsSchema = z.object({

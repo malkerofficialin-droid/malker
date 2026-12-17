@@ -257,34 +257,91 @@ const SCHEMA_STATEMENTS: string[] = [
    END`,
   `CREATE TABLE IF NOT EXISTS partners (
     id INTEGER PRIMARY KEY AUTOINCREMENT,
+    partner_code TEXT NOT NULL UNIQUE COLLATE NOCASE,
     name TEXT NOT NULL,
     phone TEXT,
     email TEXT,
-    share_bps INTEGER NOT NULL DEFAULT 0 CHECK (share_bps >= 0 AND share_bps <= 10000),
+    joining_date TEXT NOT NULL,
     notes TEXT,
     is_active INTEGER NOT NULL DEFAULT 1 CHECK (is_active IN (0, 1)),
+    created_by INTEGER REFERENCES users(id) ON DELETE SET NULL,
+    updated_by INTEGER REFERENCES users(id) ON DELETE SET NULL,
     created_at TEXT NOT NULL DEFAULT (strftime('%Y-%m-%dT%H:%M:%fZ', 'now')),
     updated_at TEXT NOT NULL DEFAULT (strftime('%Y-%m-%dT%H:%M:%fZ', 'now'))
   )`,
-  `CREATE TABLE IF NOT EXISTS partner_ledger (
+  `CREATE TABLE IF NOT EXISTS partner_expenses (
     id INTEGER PRIMARY KEY AUTOINCREMENT,
+    expense_code TEXT NOT NULL UNIQUE,
     partner_id INTEGER NOT NULL REFERENCES partners(id),
-    counterparty_partner_id INTEGER REFERENCES partners(id),
-    entry_type TEXT NOT NULL CHECK (entry_type IN ('expense_paid', 'settlement', 'partner_transfer', 'capital_in', 'drawing')),
-    title TEXT NOT NULL,
-    category TEXT,
+    transaction_date TEXT NOT NULL,
+    category TEXT NOT NULL,
+    description TEXT NOT NULL,
     amount_paise INTEGER NOT NULL CHECK (amount_paise > 0),
-    entry_date TEXT NOT NULL,
     payment_method TEXT NOT NULL CHECK (payment_method IN ('cash', 'upi', 'card', 'bank_transfer', 'other')),
-    reference_no TEXT,
     notes TEXT,
-    linked_expense_id INTEGER REFERENCES expenses(id) ON DELETE SET NULL,
     receipt_data TEXT,
     receipt_name TEXT,
     receipt_mime TEXT,
-    recorded_by INTEGER NOT NULL REFERENCES users(id),
+    status TEXT NOT NULL DEFAULT 'pending' CHECK (status IN ('pending', 'approved', 'reversed')),
+    linked_expense_id INTEGER REFERENCES expenses(id) ON DELETE SET NULL,
+    created_by INTEGER NOT NULL REFERENCES users(id),
+    updated_by INTEGER REFERENCES users(id) ON DELETE SET NULL,
+    approved_by INTEGER REFERENCES users(id) ON DELETE SET NULL,
+    approved_at TEXT,
+    reversed_by INTEGER REFERENCES users(id) ON DELETE SET NULL,
+    reversed_at TEXT,
+    reversal_reason TEXT,
     created_at TEXT NOT NULL DEFAULT (strftime('%Y-%m-%dT%H:%M:%fZ', 'now')),
     updated_at TEXT NOT NULL DEFAULT (strftime('%Y-%m-%dT%H:%M:%fZ', 'now'))
+  )`,
+  `CREATE TABLE IF NOT EXISTS partner_settlements (
+    id INTEGER PRIMARY KEY AUTOINCREMENT,
+    settlement_code TEXT NOT NULL UNIQUE,
+    partner_id INTEGER NOT NULL REFERENCES partners(id),
+    settlement_date TEXT NOT NULL,
+    settlement_type TEXT NOT NULL CHECK (settlement_type IN ('partial', 'full')),
+    amount_paise INTEGER NOT NULL CHECK (amount_paise > 0),
+    payment_method TEXT NOT NULL CHECK (payment_method IN ('cash', 'upi', 'card', 'bank_transfer', 'other')),
+    payment_reference TEXT NOT NULL,
+    notes TEXT,
+    status TEXT NOT NULL DEFAULT 'completed' CHECK (status IN ('completed', 'reversed')),
+    recorded_by INTEGER NOT NULL REFERENCES users(id),
+    reversed_by INTEGER REFERENCES users(id) ON DELETE SET NULL,
+    reversed_at TEXT,
+    reversal_reason TEXT,
+    created_at TEXT NOT NULL DEFAULT (strftime('%Y-%m-%dT%H:%M:%fZ', 'now'))
+  )`,
+  `CREATE TABLE IF NOT EXISTS partner_capital_contributions (
+    id INTEGER PRIMARY KEY AUTOINCREMENT,
+    contribution_code TEXT NOT NULL UNIQUE,
+    partner_id INTEGER NOT NULL REFERENCES partners(id),
+    contribution_date TEXT NOT NULL,
+    amount_paise INTEGER NOT NULL CHECK (amount_paise > 0),
+    payment_method TEXT NOT NULL CHECK (payment_method IN ('cash', 'upi', 'card', 'bank_transfer', 'other')),
+    transaction_reference TEXT NOT NULL,
+    notes TEXT,
+    status TEXT NOT NULL DEFAULT 'recorded' CHECK (status IN ('recorded', 'reversed')),
+    recorded_by INTEGER NOT NULL REFERENCES users(id),
+    updated_by INTEGER REFERENCES users(id) ON DELETE SET NULL,
+    reversed_by INTEGER REFERENCES users(id) ON DELETE SET NULL,
+    reversed_at TEXT,
+    reversal_reason TEXT,
+    created_at TEXT NOT NULL DEFAULT (strftime('%Y-%m-%dT%H:%M:%fZ', 'now')),
+    updated_at TEXT NOT NULL DEFAULT (strftime('%Y-%m-%dT%H:%M:%fZ', 'now'))
+  )`,
+  `CREATE TABLE IF NOT EXISTS accounting_journal_entries (
+    id INTEGER PRIMARY KEY AUTOINCREMENT,
+    entry_date TEXT NOT NULL,
+    reference_type TEXT NOT NULL CHECK (reference_type IN ('partner_expense', 'partner_settlement', 'partner_capital')),
+    reference_id INTEGER NOT NULL,
+    reference_code TEXT NOT NULL,
+    partner_id INTEGER REFERENCES partners(id) ON DELETE SET NULL,
+    debit_account TEXT NOT NULL,
+    credit_account TEXT NOT NULL,
+    amount_paise INTEGER NOT NULL CHECK (amount_paise > 0),
+    narration TEXT NOT NULL,
+    created_by INTEGER NOT NULL REFERENCES users(id),
+    created_at TEXT NOT NULL DEFAULT (strftime('%Y-%m-%dT%H:%M:%fZ', 'now'))
   )`,
   `CREATE INDEX IF NOT EXISTS idx_sessions_user_expires ON sessions(user_id, expires_at)`,
   `CREATE INDEX IF NOT EXISTS idx_products_category ON products(category_id)`,
@@ -304,9 +361,10 @@ const SCHEMA_STATEMENTS: string[] = [
   `CREATE INDEX IF NOT EXISTS idx_payments_entity ON payments(entity_type, entity_id)`,
   `CREATE INDEX IF NOT EXISTS idx_audit_logs_created_action ON audit_logs(created_at, action)`,
   `CREATE INDEX IF NOT EXISTS idx_audit_logs_user ON audit_logs(user_id, created_at)`,
-  `CREATE INDEX IF NOT EXISTS idx_partner_ledger_partner ON partner_ledger(partner_id, entry_date)`,
-  `CREATE INDEX IF NOT EXISTS idx_partner_ledger_counterparty ON partner_ledger(counterparty_partner_id)`,
-  `CREATE INDEX IF NOT EXISTS idx_partner_ledger_date_type ON partner_ledger(entry_date, entry_type)`,
+  `CREATE INDEX IF NOT EXISTS idx_partner_expenses_partner_status ON partner_expenses(partner_id, status, transaction_date)`,
+  `CREATE INDEX IF NOT EXISTS idx_partner_settlements_partner_status ON partner_settlements(partner_id, status, settlement_date)`,
+  `CREATE INDEX IF NOT EXISTS idx_partner_capital_partner_status ON partner_capital_contributions(partner_id, status, contribution_date)`,
+  `CREATE INDEX IF NOT EXISTS idx_accounting_journal_date ON accounting_journal_entries(entry_date, reference_type)`,
 ];
 
 export async function ensureSchemaInitialized(db: D1Database): Promise<void> {
@@ -368,46 +426,142 @@ export async function ensureCustomExpenseCategoriesReady(db: D1Database): Promis
 }
 
 export async function ensurePartnerRegisterReady(db: D1Database): Promise<void> {
-  await db.batch([
-    db.prepare(`CREATE TABLE IF NOT EXISTS partners (
+  const existingPartners = await db
+    .prepare("SELECT sql FROM sqlite_master WHERE type = 'table' AND name = 'partners'")
+    .first<{ sql: string | null }>();
+
+  const stmts: D1PreparedStatement[] = [];
+
+  if (existingPartners?.sql && !existingPartners.sql.includes('partner_code')) {
+    stmts.push(
+      db.prepare('DROP TABLE IF EXISTS partner_ledger'),
+      db.prepare(`CREATE TABLE partners_v2 (
+        id INTEGER PRIMARY KEY AUTOINCREMENT,
+        partner_code TEXT NOT NULL UNIQUE COLLATE NOCASE,
+        name TEXT NOT NULL,
+        phone TEXT,
+        email TEXT,
+        joining_date TEXT NOT NULL,
+        notes TEXT,
+        is_active INTEGER NOT NULL DEFAULT 1 CHECK (is_active IN (0, 1)),
+        created_by INTEGER REFERENCES users(id) ON DELETE SET NULL,
+        updated_by INTEGER REFERENCES users(id) ON DELETE SET NULL,
+        created_at TEXT NOT NULL DEFAULT (strftime('%Y-%m-%dT%H:%M:%fZ', 'now')),
+        updated_at TEXT NOT NULL DEFAULT (strftime('%Y-%m-%dT%H:%M:%fZ', 'now'))
+      )`),
+      db.prepare(`INSERT INTO partners_v2 (id, partner_code, name, phone, email, joining_date, notes, is_active, created_at, updated_at)
+        SELECT id, 'PRT-' || printf('%03d', id), name, phone, email, substr(created_at, 1, 10), notes, is_active, created_at, updated_at
+        FROM partners`),
+      db.prepare('DROP TABLE partners'),
+      db.prepare('ALTER TABLE partners_v2 RENAME TO partners'),
+    );
+  } else {
+    stmts.push(
+      db.prepare(`CREATE TABLE IF NOT EXISTS partners (
+        id INTEGER PRIMARY KEY AUTOINCREMENT,
+        partner_code TEXT NOT NULL UNIQUE COLLATE NOCASE,
+        name TEXT NOT NULL,
+        phone TEXT,
+        email TEXT,
+        joining_date TEXT NOT NULL,
+        notes TEXT,
+        is_active INTEGER NOT NULL DEFAULT 1 CHECK (is_active IN (0, 1)),
+        created_by INTEGER REFERENCES users(id) ON DELETE SET NULL,
+        updated_by INTEGER REFERENCES users(id) ON DELETE SET NULL,
+        created_at TEXT NOT NULL DEFAULT (strftime('%Y-%m-%dT%H:%M:%fZ', 'now')),
+        updated_at TEXT NOT NULL DEFAULT (strftime('%Y-%m-%dT%H:%M:%fZ', 'now'))
+      )`),
+    );
+  }
+
+  stmts.push(
+    db.prepare(`CREATE TABLE IF NOT EXISTS partner_expenses (
       id INTEGER PRIMARY KEY AUTOINCREMENT,
-      name TEXT NOT NULL,
-      phone TEXT,
-      email TEXT,
-      share_bps INTEGER NOT NULL DEFAULT 0 CHECK (share_bps >= 0 AND share_bps <= 10000),
-      notes TEXT,
-      is_active INTEGER NOT NULL DEFAULT 1 CHECK (is_active IN (0, 1)),
-      created_at TEXT NOT NULL DEFAULT (strftime('%Y-%m-%dT%H:%M:%fZ', 'now')),
-      updated_at TEXT NOT NULL DEFAULT (strftime('%Y-%m-%dT%H:%M:%fZ', 'now'))
-    )`),
-    db.prepare(`CREATE TABLE IF NOT EXISTS partner_ledger (
-      id INTEGER PRIMARY KEY AUTOINCREMENT,
+      expense_code TEXT NOT NULL UNIQUE,
       partner_id INTEGER NOT NULL REFERENCES partners(id),
-      counterparty_partner_id INTEGER REFERENCES partners(id),
-      entry_type TEXT NOT NULL CHECK (entry_type IN ('expense_paid', 'settlement', 'partner_transfer', 'capital_in', 'drawing')),
-      title TEXT NOT NULL,
-      category TEXT,
+      transaction_date TEXT NOT NULL,
+      category TEXT NOT NULL,
+      description TEXT NOT NULL,
       amount_paise INTEGER NOT NULL CHECK (amount_paise > 0),
-      entry_date TEXT NOT NULL,
       payment_method TEXT NOT NULL CHECK (payment_method IN ('cash', 'upi', 'card', 'bank_transfer', 'other')),
-      reference_no TEXT,
       notes TEXT,
-      linked_expense_id INTEGER REFERENCES expenses(id) ON DELETE SET NULL,
       receipt_data TEXT,
       receipt_name TEXT,
       receipt_mime TEXT,
-      recorded_by INTEGER NOT NULL REFERENCES users(id),
+      status TEXT NOT NULL DEFAULT 'pending' CHECK (status IN ('pending', 'approved', 'reversed')),
+      linked_expense_id INTEGER REFERENCES expenses(id) ON DELETE SET NULL,
+      created_by INTEGER NOT NULL REFERENCES users(id),
+      updated_by INTEGER REFERENCES users(id) ON DELETE SET NULL,
+      approved_by INTEGER REFERENCES users(id) ON DELETE SET NULL,
+      approved_at TEXT,
+      reversed_by INTEGER REFERENCES users(id) ON DELETE SET NULL,
+      reversed_at TEXT,
+      reversal_reason TEXT,
       created_at TEXT NOT NULL DEFAULT (strftime('%Y-%m-%dT%H:%M:%fZ', 'now')),
       updated_at TEXT NOT NULL DEFAULT (strftime('%Y-%m-%dT%H:%M:%fZ', 'now'))
     )`),
+    db.prepare(`CREATE TABLE IF NOT EXISTS partner_settlements (
+      id INTEGER PRIMARY KEY AUTOINCREMENT,
+      settlement_code TEXT NOT NULL UNIQUE,
+      partner_id INTEGER NOT NULL REFERENCES partners(id),
+      settlement_date TEXT NOT NULL,
+      settlement_type TEXT NOT NULL CHECK (settlement_type IN ('partial', 'full')),
+      amount_paise INTEGER NOT NULL CHECK (amount_paise > 0),
+      payment_method TEXT NOT NULL CHECK (payment_method IN ('cash', 'upi', 'card', 'bank_transfer', 'other')),
+      payment_reference TEXT NOT NULL,
+      notes TEXT,
+      status TEXT NOT NULL DEFAULT 'completed' CHECK (status IN ('completed', 'reversed')),
+      recorded_by INTEGER NOT NULL REFERENCES users(id),
+      reversed_by INTEGER REFERENCES users(id) ON DELETE SET NULL,
+      reversed_at TEXT,
+      reversal_reason TEXT,
+      created_at TEXT NOT NULL DEFAULT (strftime('%Y-%m-%dT%H:%M:%fZ', 'now'))
+    )`),
+    db.prepare(`CREATE TABLE IF NOT EXISTS partner_capital_contributions (
+      id INTEGER PRIMARY KEY AUTOINCREMENT,
+      contribution_code TEXT NOT NULL UNIQUE,
+      partner_id INTEGER NOT NULL REFERENCES partners(id),
+      contribution_date TEXT NOT NULL,
+      amount_paise INTEGER NOT NULL CHECK (amount_paise > 0),
+      payment_method TEXT NOT NULL CHECK (payment_method IN ('cash', 'upi', 'card', 'bank_transfer', 'other')),
+      transaction_reference TEXT NOT NULL,
+      notes TEXT,
+      status TEXT NOT NULL DEFAULT 'recorded' CHECK (status IN ('recorded', 'reversed')),
+      recorded_by INTEGER NOT NULL REFERENCES users(id),
+      updated_by INTEGER REFERENCES users(id) ON DELETE SET NULL,
+      reversed_by INTEGER REFERENCES users(id) ON DELETE SET NULL,
+      reversed_at TEXT,
+      reversal_reason TEXT,
+      created_at TEXT NOT NULL DEFAULT (strftime('%Y-%m-%dT%H:%M:%fZ', 'now')),
+      updated_at TEXT NOT NULL DEFAULT (strftime('%Y-%m-%dT%H:%M:%fZ', 'now'))
+    )`),
+    db.prepare(`CREATE TABLE IF NOT EXISTS accounting_journal_entries (
+      id INTEGER PRIMARY KEY AUTOINCREMENT,
+      entry_date TEXT NOT NULL,
+      reference_type TEXT NOT NULL CHECK (reference_type IN ('partner_expense', 'partner_settlement', 'partner_capital')),
+      reference_id INTEGER NOT NULL,
+      reference_code TEXT NOT NULL,
+      partner_id INTEGER REFERENCES partners(id) ON DELETE SET NULL,
+      debit_account TEXT NOT NULL,
+      credit_account TEXT NOT NULL,
+      amount_paise INTEGER NOT NULL CHECK (amount_paise > 0),
+      narration TEXT NOT NULL,
+      created_by INTEGER NOT NULL REFERENCES users(id),
+      created_at TEXT NOT NULL DEFAULT (strftime('%Y-%m-%dT%H:%M:%fZ', 'now'))
+    )`),
     db.prepare(
-      'CREATE INDEX IF NOT EXISTS idx_partner_ledger_partner ON partner_ledger(partner_id, entry_date)',
+      'CREATE INDEX IF NOT EXISTS idx_partner_expenses_partner_status ON partner_expenses(partner_id, status, transaction_date)',
     ),
     db.prepare(
-      'CREATE INDEX IF NOT EXISTS idx_partner_ledger_counterparty ON partner_ledger(counterparty_partner_id)',
+      'CREATE INDEX IF NOT EXISTS idx_partner_settlements_partner_status ON partner_settlements(partner_id, status, settlement_date)',
     ),
     db.prepare(
-      'CREATE INDEX IF NOT EXISTS idx_partner_ledger_date_type ON partner_ledger(entry_date, entry_type)',
+      'CREATE INDEX IF NOT EXISTS idx_partner_capital_partner_status ON partner_capital_contributions(partner_id, status, contribution_date)',
     ),
-  ]);
+    db.prepare(
+      'CREATE INDEX IF NOT EXISTS idx_accounting_journal_date ON accounting_journal_entries(entry_date, reference_type)',
+    ),
+  );
+
+  await db.batch(stmts);
 }

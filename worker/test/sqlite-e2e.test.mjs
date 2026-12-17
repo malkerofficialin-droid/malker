@@ -391,7 +391,7 @@ test('Custom expense categories migration removes legacy CHECK constraint cleanl
   assert.equal(rows.results[1].category, 'Cloud Hosting');
 });
 
-test('Partner Expense & Settlement Register tracks balances, linked expenses, and transfers', async () => {
+test('Partner Expense, Settlement, Capital & Accounting Integration', async () => {
   const { db } = setupTestDb();
   const h = await hashPassword('TestPass123!');
   await db
@@ -403,50 +403,83 @@ test('Partner Expense & Settlement Register tracks balances, linked expenses, an
 
   await ensurePartnerRegisterReady(db);
 
+  // Create 3 founders
   await db.batch([
-    db.prepare(`INSERT INTO partners (id, name, share_bps) VALUES (1, 'Partner A', 5000)`),
-    db.prepare(`INSERT INTO partners (id, name, share_bps) VALUES (2, 'Partner B', 5000)`),
+    db.prepare(`INSERT INTO partners (id, partner_code, name, joining_date) VALUES (1, 'PRT-001', 'Founder 1', '2026-01-01')`),
+    db.prepare(`INSERT INTO partners (id, partner_code, name, joining_date) VALUES (2, 'PRT-002', 'Founder 2', '2026-01-01')`),
+    db.prepare(`INSERT INTO partners (id, partner_code, name, joining_date) VALUES (3, 'PRT-003', 'Founder 3', '2026-01-01')`),
   ]);
 
-  // Partner A pays 3000.00 INR (300000 paise) business expense, linked to expenses
+  // 1. Founder 1 records a pending expense (500.00 INR) and an approved expense (3000.00 INR)
   const ts = '2026-12-17T10:00:00Z';
   await db.batch([
     db.prepare(
-      `INSERT INTO expenses (title, category, amount_paise, expense_date, payment_method, recorded_by, created_at, updated_at)
-       VALUES ('Packaging Boxes', 'Packaging', 300000, '2026-12-17', 'upi', 1, ?1, ?1)`,
+      `INSERT INTO partner_expenses (expense_code, partner_id, transaction_date, category, description, amount_paise, payment_method, status, created_by, created_at, updated_at)
+       VALUES ('PEXP-1', 1, '2026-12-17', 'Transportation', 'Courier Pending', 50000, 'cash', 'pending', 1, ?1, ?1)`,
     ).bind(ts),
     db.prepare(
-      `INSERT INTO partner_ledger (partner_id, entry_type, title, category, amount_paise, entry_date, payment_method, linked_expense_id, recorded_by, created_at, updated_at)
-       SELECT 1, 'expense_paid', 'Packaging Boxes', 'Packaging', 300000, '2026-12-17', 'upi', id, 1, ?1, ?1
+      `INSERT INTO expenses (title, category, amount_paise, expense_date, payment_method, recorded_by, created_at, updated_at)
+       VALUES ('[PEXP-2] Packaging Boxes', 'Packaging', 300000, '2026-12-17', 'upi', 1, ?1, ?1)`,
+    ).bind(ts),
+    db.prepare(
+      `INSERT INTO partner_expenses (expense_code, partner_id, transaction_date, category, description, amount_paise, payment_method, status, linked_expense_id, created_by, approved_by, approved_at, created_at, updated_at)
+       SELECT 'PEXP-2', 1, '2026-12-17', 'Packaging', 'Packaging Boxes', 300000, 'upi', 'approved', id, 1, 1, ?1, ?1, ?1
        FROM expenses WHERE created_at = ?1 LIMIT 1`,
     ).bind(ts),
-    // Partner B pays 1000.00 INR (100000 paise) business expense (unlinked)
     db.prepare(
-      `INSERT INTO partner_ledger (partner_id, entry_type, title, category, amount_paise, entry_date, payment_method, recorded_by, created_at, updated_at)
-       VALUES (2, 'expense_paid', 'Fuel', 'Transportation', 100000, '2026-12-17', 'cash', 1, ?1, ?1)`,
-    ).bind(ts),
-    // Partner B transfers 1000.00 INR (100000 paise) directly to Partner A to equalize
-    db.prepare(
-      `INSERT INTO partner_ledger (partner_id, counterparty_partner_id, entry_type, title, amount_paise, entry_date, payment_method, recorded_by, created_at, updated_at)
-       VALUES (2, 1, 'partner_transfer', 'Split Equalizer', 100000, '2026-12-17', 'upi', 1, ?1, ?1)`,
-    ).bind(ts),
+      `INSERT INTO accounting_journal_entries (entry_date, reference_type, reference_id, reference_code, partner_id, debit_account, credit_account, amount_paise, narration, created_by)
+       VALUES ('2026-12-17', 'partner_expense', 2, 'PEXP-2', 1, 'Expense: Packaging', 'Partner Payable: Founder 1', 300000, 'Approved partner expense', 1)`,
+    ),
   ]);
 
-  const linkedCount = await db.prepare('SELECT COUNT(*) AS cnt FROM expenses').first();
-  assert.equal(linkedCount.cnt, 1);
+  // Only approved expenses integrate into company expenses (count = 1, total = 300000)
+  const expRow = await db.prepare('SELECT COUNT(*) AS cnt, COALESCE(SUM(amount_paise), 0) AS sum FROM expenses').first();
+  assert.equal(expRow.cnt, 1);
+  assert.equal(expRow.sum, 300000);
 
-  const summary = await db
+  // 2. Partial reimbursement of 1200.00 INR (120000 paise) succeeds; overpayment of 2000.00 INR (200000 paise) inserts 0 rows
+  const settle1 = await db
+    .prepare(
+      `INSERT INTO partner_settlements (settlement_code, partner_id, settlement_date, settlement_type, amount_paise, payment_method, payment_reference, status, recorded_by)
+       SELECT 'PSET-1', 1, '2026-12-17', 'partial', 120000, 'bank_transfer', 'UTR001', 'completed', 1
+       WHERE (
+         COALESCE((SELECT SUM(amount_paise) FROM partner_expenses WHERE partner_id = 1 AND status = 'approved'), 0)
+         - COALESCE((SELECT SUM(amount_paise) FROM partner_settlements WHERE partner_id = 1 AND status = 'completed'), 0)
+       ) >= 120000`,
+    )
+    .run();
+  assert.equal(settle1.meta.changes, 1);
+
+  const overpay = await db
+    .prepare(
+      `INSERT INTO partner_settlements (settlement_code, partner_id, settlement_date, settlement_type, amount_paise, payment_method, payment_reference, status, recorded_by)
+       SELECT 'PSET-OVER', 1, '2026-12-17', 'partial', 200000, 'bank_transfer', 'UTR002', 'completed', 1
+       WHERE (
+         COALESCE((SELECT SUM(amount_paise) FROM partner_expenses WHERE partner_id = 1 AND status = 'approved'), 0)
+         - COALESCE((SELECT SUM(amount_paise) FROM partner_settlements WHERE partner_id = 1 AND status = 'completed'), 0)
+       ) >= 200000`,
+    )
+    .run();
+  assert.equal(overpay.meta.changes, 0, 'Overpayment beyond outstanding balance must be blocked');
+
+  // Formula check: Outstanding = 300000 - 120000 = 180000
+  const bal = await db
     .prepare(
       `SELECT
-         p.id,
-         (COALESCE((SELECT SUM(amount_paise) FROM partner_ledger WHERE partner_id = p.id AND entry_type IN ('expense_paid', 'capital_in', 'partner_transfer')), 0)
-          - COALESCE((SELECT SUM(amount_paise) FROM partner_ledger WHERE partner_id = p.id AND entry_type IN ('settlement', 'drawing')), 0)
-          - COALESCE((SELECT SUM(amount_paise) FROM partner_ledger WHERE counterparty_partner_id = p.id AND entry_type = 'partner_transfer'), 0)) AS net_balance_paise
-       FROM partners p ORDER BY p.id`,
+         COALESCE((SELECT SUM(amount_paise) FROM partner_expenses WHERE partner_id = 1 AND status = 'approved'), 0)
+         - COALESCE((SELECT SUM(amount_paise) FROM partner_settlements WHERE partner_id = 1 AND status = 'completed'), 0) AS outstanding`,
     )
-    .all();
+    .first();
+  assert.equal(bal.outstanding, 180000);
 
-  // Partner A: 300000 - 100000 received = 200000; Partner B: 100000 + 100000 paid = 200000 (Equal!)
-  assert.equal(summary.results[0].net_balance_paise, 200000);
-  assert.equal(summary.results[1].net_balance_paise, 200000);
+  // 3. Separate capital contribution does not affect business expenses or reimbursements
+  await db
+    .prepare(
+      `INSERT INTO partner_capital_contributions (contribution_code, partner_id, contribution_date, amount_paise, payment_method, transaction_reference, status, recorded_by)
+       VALUES ('PCAP-1', 2, '2026-12-17', 5000000, 'bank_transfer', 'NEFT999', 'recorded', 1)`,
+    )
+    .run();
+
+  const expAfterCap = await db.prepare('SELECT COALESCE(SUM(amount_paise), 0) AS sum FROM expenses').first();
+  assert.equal(expAfterCap.sum, 300000, 'Capital contributions must remain separate from expenses');
 });
