@@ -28,6 +28,15 @@ export type SalePaymentStatus = (typeof SALE_PAYMENT_STATUSES)[number];
 export const PURCHASE_PAYMENT_STATUSES = ['unpaid', 'partial', 'paid'] as const;
 export type PurchasePaymentStatus = (typeof PURCHASE_PAYMENT_STATUSES)[number];
 
+export const PARTNER_ENTRY_TYPES = [
+  'expense_paid',
+  'settlement',
+  'partner_transfer',
+  'capital_in',
+  'drawing',
+] as const;
+export type PartnerEntryType = (typeof PARTNER_ENTRY_TYPES)[number];
+
 export const loginSchema = z.object({
   username: z.string().trim().min(2, 'Username is required').max(64),
   password: z.string().min(1, 'Password is required').max(128),
@@ -139,6 +148,32 @@ export const expenseSchema = z.object({
   expense_date: z.string().regex(/^\d{4}-\d{2}-\d{2}$/, 'Use YYYY-MM-DD format'),
   payment_method: z.enum(EXPENSE_PAYMENT_METHODS),
   description: z.string().trim().max(600).nullable().optional(),
+  receipt_data: z.string().max(450_000).nullable().optional(),
+  receipt_name: z.string().trim().max(150).nullable().optional(),
+  receipt_mime: z.string().trim().max(100).nullable().optional(),
+});
+
+export const partnerSchema = z.object({
+  name: z.string().trim().min(1, 'Partner name is required').max(120),
+  phone: z.string().trim().max(30).nullable().optional(),
+  email: z.string().trim().email('Invalid email').max(150).or(z.literal('')).nullable().optional(),
+  share_bps: z.number().int().min(0).max(10_000).default(0),
+  notes: z.string().trim().max(500).nullable().optional(),
+  is_active: z.boolean().optional(),
+});
+
+export const partnerLedgerEntrySchema = z.object({
+  partner_id: z.number().int().positive('Partner is required'),
+  counterparty_partner_id: z.number().int().positive().nullable().optional(),
+  entry_type: z.enum(PARTNER_ENTRY_TYPES),
+  title: z.string().trim().min(1, 'Description/title is required').max(150),
+  category: z.string().trim().max(80).nullable().optional(),
+  amount_paise: z.number().int().positive('Amount must be > 0').max(1_000_000_000),
+  entry_date: z.string().regex(/^\d{4}-\d{2}-\d{2}$/, 'Use YYYY-MM-DD format'),
+  payment_method: z.enum(EXPENSE_PAYMENT_METHODS),
+  reference_no: z.string().trim().max(100).nullable().optional(),
+  notes: z.string().trim().max(600).nullable().optional(),
+  record_in_business_expenses: z.boolean().optional().default(true),
   receipt_data: z.string().max(450_000).nullable().optional(),
   receipt_name: z.string().trim().max(150).nullable().optional(),
   receipt_mime: z.string().trim().max(100).nullable().optional(),

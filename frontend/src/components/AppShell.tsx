@@ -7,6 +7,7 @@ import {
   ChevronRight,
   ClipboardList,
   CreditCard,
+  Handshake,
   LayoutDashboard,
   LogOut,
   Menu,
@@ -29,6 +30,7 @@ export type NavPageId =
   | 'sales'
   | 'purchases'
   | 'expenses'
+  | 'partners'
   | 'suppliers'
   | 'customers'
   | 'reports'
@@ -48,6 +50,7 @@ export const NAV_ITEMS: NavItem[] = [
   { id: 'sales', label: 'Sales', icon: ShoppingBag, roles: ['owner', 'manager', 'staff'] },
   { id: 'purchases', label: 'Purchases', icon: PackagePlus, roles: ['owner', 'manager'] },
   { id: 'expenses', label: 'Expenses', icon: CreditCard, roles: ['owner', 'manager'] },
+  { id: 'partners', label: 'Partner Register', icon: Handshake, roles: ['owner', 'manager'] },
   { id: 'suppliers', label: 'Suppliers', icon: Truck, roles: ['owner', 'manager'] },
   { id: 'customers', label: 'Customers', icon: Users, roles: ['owner', 'manager', 'staff'] },
   { id: 'reports', label: 'Reports', icon: BarChart3, roles: ['owner', 'manager'] },

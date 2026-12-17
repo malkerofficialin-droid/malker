@@ -6,7 +6,10 @@ import { DatabaseSync } from 'node:sqlite';
 import { hashPassword, verifyPassword, sha256Hex, generateRandomToken } from '../src/lib/crypto.ts';
 import { validateProductImage, validateReceiptAttachment } from '../src/lib/validation.ts';
 import { ensureThreeUsersInitialized } from '../src/lib/bootstrap.ts';
-import { ensureCustomExpenseCategoriesReady } from '../src/lib/schema.ts';
+import {
+  ensureCustomExpenseCategoriesReady,
+  ensurePartnerRegisterReady,
+} from '../src/lib/schema.ts';
 import { buildSessionCookie, parseCookies } from '../src/lib/cookies.ts';
 
 /**
@@ -386,4 +389,64 @@ test('Custom expense categories migration removes legacy CHECK constraint cleanl
   assert.equal(rows.results.length, 2);
   assert.equal(rows.results[0].category, 'Rent');
   assert.equal(rows.results[1].category, 'Cloud Hosting');
+});
+
+test('Partner Expense & Settlement Register tracks balances, linked expenses, and transfers', async () => {
+  const { db } = setupTestDb();
+  const h = await hashPassword('TestPass123!');
+  await db
+    .prepare(
+      `INSERT INTO users (id, username, display_name, role, password_hash) VALUES (1, 'owner', 'Owner', 'owner', ?1)`,
+    )
+    .bind(h)
+    .run();
+
+  await ensurePartnerRegisterReady(db);
+
+  await db.batch([
+    db.prepare(`INSERT INTO partners (id, name, share_bps) VALUES (1, 'Partner A', 5000)`),
+    db.prepare(`INSERT INTO partners (id, name, share_bps) VALUES (2, 'Partner B', 5000)`),
+  ]);
+
+  // Partner A pays 3000.00 INR (300000 paise) business expense, linked to expenses
+  const ts = '2026-12-17T10:00:00Z';
+  await db.batch([
+    db.prepare(
+      `INSERT INTO expenses (title, category, amount_paise, expense_date, payment_method, recorded_by, created_at, updated_at)
+       VALUES ('Packaging Boxes', 'Packaging', 300000, '2026-12-17', 'upi', 1, ?1, ?1)`,
+    ).bind(ts),
+    db.prepare(
+      `INSERT INTO partner_ledger (partner_id, entry_type, title, category, amount_paise, entry_date, payment_method, linked_expense_id, recorded_by, created_at, updated_at)
+       SELECT 1, 'expense_paid', 'Packaging Boxes', 'Packaging', 300000, '2026-12-17', 'upi', id, 1, ?1, ?1
+       FROM expenses WHERE created_at = ?1 LIMIT 1`,
+    ).bind(ts),
+    // Partner B pays 1000.00 INR (100000 paise) business expense (unlinked)
+    db.prepare(
+      `INSERT INTO partner_ledger (partner_id, entry_type, title, category, amount_paise, entry_date, payment_method, recorded_by, created_at, updated_at)
+       VALUES (2, 'expense_paid', 'Fuel', 'Transportation', 100000, '2026-12-17', 'cash', 1, ?1, ?1)`,
+    ).bind(ts),
+    // Partner B transfers 1000.00 INR (100000 paise) directly to Partner A to equalize
+    db.prepare(
+      `INSERT INTO partner_ledger (partner_id, counterparty_partner_id, entry_type, title, amount_paise, entry_date, payment_method, recorded_by, created_at, updated_at)
+       VALUES (2, 1, 'partner_transfer', 'Split Equalizer', 100000, '2026-12-17', 'upi', 1, ?1, ?1)`,
+    ).bind(ts),
+  ]);
+
+  const linkedCount = await db.prepare('SELECT COUNT(*) AS cnt FROM expenses').first();
+  assert.equal(linkedCount.cnt, 1);
+
+  const summary = await db
+    .prepare(
+      `SELECT
+         p.id,
+         (COALESCE((SELECT SUM(amount_paise) FROM partner_ledger WHERE partner_id = p.id AND entry_type IN ('expense_paid', 'capital_in', 'partner_transfer')), 0)
+          - COALESCE((SELECT SUM(amount_paise) FROM partner_ledger WHERE partner_id = p.id AND entry_type IN ('settlement', 'drawing')), 0)
+          - COALESCE((SELECT SUM(amount_paise) FROM partner_ledger WHERE counterparty_partner_id = p.id AND entry_type = 'partner_transfer'), 0)) AS net_balance_paise
+       FROM partners p ORDER BY p.id`,
+    )
+    .all();
+
+  // Partner A: 300000 - 100000 received = 200000; Partner B: 100000 + 100000 paid = 200000 (Equal!)
+  assert.equal(summary.results[0].net_balance_paise, 200000);
+  assert.equal(summary.results[1].net_balance_paise, 200000);
 });

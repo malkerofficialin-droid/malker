@@ -13,6 +13,7 @@ import { customerRoutes } from './routes/customers';
 import { reportRoutes } from './routes/reports';
 import { auditRoutes } from './routes/audit';
 import { settingsRoutes } from './routes/settings';
+import { partnerRoutes } from './routes/partners';
 
 export const app = new Hono<AppContextEnv>();
 
@@ -60,6 +61,7 @@ app.route('/api/customers', customerRoutes);
 app.route('/api/reports', reportRoutes);
 app.route('/api/audit-logs', auditRoutes);
 app.route('/api/settings', settingsRoutes);
+app.route('/api/partners', partnerRoutes);
 
 app.notFound((c) => {
   return c.json({ error: 'Endpoint not found', code: 'NOT_FOUND' }, 404);

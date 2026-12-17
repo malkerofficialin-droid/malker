@@ -7,6 +7,7 @@ import { InventoryPage } from './pages/InventoryPage';
 import { SalesPage } from './pages/SalesPage';
 import { PurchasesPage } from './pages/PurchasesPage';
 import { ExpensesPage } from './pages/ExpensesPage';
+import { PartnerRegisterPage } from './pages/PartnerRegisterPage';
 import { SuppliersPage } from './pages/SuppliersPage';
 import { CustomersPage } from './pages/CustomersPage';
 import { ReportsPage } from './pages/ReportsPage';
@@ -55,6 +56,7 @@ function AuthenticatedApp() {
       {activePage === 'sales' && <SalesPage globalSearch={globalSearch} />}
       {activePage === 'purchases' && <PurchasesPage globalSearch={globalSearch} />}
       {activePage === 'expenses' && <ExpensesPage globalSearch={globalSearch} />}
+      {activePage === 'partners' && <PartnerRegisterPage globalSearch={globalSearch} />}
       {activePage === 'suppliers' && <SuppliersPage globalSearch={globalSearch} />}
       {activePage === 'customers' && <CustomersPage globalSearch={globalSearch} />}
       {activePage === 'reports' && <ReportsPage />}
